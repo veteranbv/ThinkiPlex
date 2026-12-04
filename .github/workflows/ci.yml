@@ -1,21 +1,92 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Cancel superseded pull request validation only; every main run completes.
+# Cancel superseded pull request validation runs.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      workflows: ${{ steps.classify.outputs.workflows }}
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ] || [ -z "${BASE_SHA}" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            {
+              echo "docs_only=false"
+              echo "workflows=true"
+              echo "code=true"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          changed=$(git diff --no-renames --name-only "${BASE_SHA}...${HEAD_SHA}")
+          if [ -z "${changed}" ]; then
+            {
+              echo "docs_only=false"
+              echo "workflows=true"
+              echo "code=true"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          workflows=false
+          code=false
+          while IFS= read -r path; do
+            [ -z "${path}" ] && continue
+            case "${path}" in
+              tests/*)
+                code=true
+                ;;
+              .github/*)
+                workflows=true
+                ;;
+              *.md|docs/*|LICENSE|LICENSE-*|.gitignore)
+                ;;
+              *)
+                code=true
+                ;;
+            esac
+          done <<< "${changed}"
+
+          docs_only=false
+          if [ "${workflows}" = "false" ] && [ "${code}" = "false" ]; then
+            docs_only=true
+          fi
+
+          {
+            echo "docs_only=${docs_only}"
+            echo "workflows=${workflows}"
+            echo "code=${code}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Classified paths: docs_only=${docs_only} workflows=${workflows} code=${code}"
+
   quality:
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -32,12 +103,15 @@ jobs:
         run: python -m pip install --require-hashes --no-deps -r .github/ci-requirements.txt
 
       - name: Check workflow action pinning and pull_request_target use
+        if: needs.changes.outputs.workflows == 'true'
         run: python .github/scripts/check_workflow_pinning.py .github/workflows
 
       - name: Test the vendored review evaluator
+        if: needs.changes.outputs.workflows == 'true'
         run: python -I .github/scripts/test_review_contract.py
 
       - name: Validate workflow syntax and embedded shell
+        if: needs.changes.outputs.workflows == 'true'
         env:
           ACTIONLINT_VERSION: '1.7.12'
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
@@ -53,12 +127,14 @@ jobs:
           "${RUNNER_TEMP}/actionlint/actionlint" -color
 
       - name: Audit workflow security
+        if: needs.changes.outputs.workflows == 'true'
         # Offline static audit: privileged triggers, injection, credential
         # persistence and permissions. Intentional exceptions carry an inline
         # reason.
         run: zizmor --offline .github/workflows
 
       - name: Lint Python
+        if: needs.changes.outputs.code == 'true'
         # Lint only. The unit tests fail on main (see AGENTS.md) and need
         # fixing before CI can run them. Formatting is not enforced yet.
         run: ruff check .
