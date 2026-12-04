@@ -25,6 +25,7 @@ NON_GITHUB_ACTION_PREFIXES: Final = ("docker://",)
 NON_SCALAR_USES_VALUE: Final = "<non-scalar uses value>"
 YAML_PARSE_VALUE: Final = "<workflow yaml>"
 TRUSTED_GATE_WORKFLOW: Final = "review-gate-trusted.yml"
+TRUSTED_PRT_WORKFLOWS: Final = frozenset({TRUSTED_GATE_WORKFLOW, "dependabot-auto-merge.yml"})
 GATED_EVENT: Final = "pull_request_target"
 
 
@@ -68,13 +69,14 @@ def scan_workflow(path: Path) -> list[Violation]:
             )
         ]
 
-    if path.name != TRUSTED_GATE_WORKFLOW:
+    if path.name not in TRUSTED_PRT_WORKFLOWS:
+        allowed = ", ".join(sorted(TRUSTED_PRT_WORKFLOWS))
         violations.extend(
             Violation(
                 path=path,
                 line=line,
                 value=GATED_EVENT,
-                reason=f"only {TRUSTED_GATE_WORKFLOW} may run on {GATED_EVENT}",
+                reason=f"only {allowed} may run on {GATED_EVENT}",
             )
             for line in gated_event_lines(path)
         )
