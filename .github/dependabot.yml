@@ -9,6 +9,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   # Hash-pinned CI tools (.github/ci-requirements.in and .txt).
   - package-ecosystem: pip
@@ -17,6 +22,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   # Application dependencies (pyproject.toml, requirements.txt).
   - package-ecosystem: pip
@@ -25,6 +35,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   # PHP downloader image.
   - package-ecosystem: docker
