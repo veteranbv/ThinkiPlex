@@ -7,14 +7,18 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
+
+from tests.yaml_files import write_yaml
 
 
 @pytest.fixture
 def temp_config_file():
     """Create a temporary configuration file."""
-    with tempfile.NamedTemporaryFile(suffix=".yaml", delete=False) as f:
-        config = {
+    fd, name = tempfile.mkstemp(suffix=".yaml")
+    os.close(fd)
+    write_yaml(
+        name,
+        {
             "global": {
                 "base_dir": "/tmp/thinkiplex",
                 "video_quality": "720p",
@@ -37,11 +41,11 @@ def temp_config_file():
                     "video_download_quality": "720p",
                 }
             },
-        }
-        yaml.dump(config, f)
-        
-    yield f.name
-    os.unlink(f.name)
+        },
+    )
+
+    yield name
+    os.unlink(name)
 
 
 @pytest.fixture
