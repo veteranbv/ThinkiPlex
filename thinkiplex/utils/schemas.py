@@ -4,8 +4,9 @@ Schema definitions for configuration validation.
 This module provides Pydantic models for validating configuration.
 """
 
-from typing import Dict, List, Optional, Union
-from pydantic import BaseModel, Field, validator, HttpUrl
+from typing import Dict, Optional
+
+from pydantic import BaseModel, Field, validator
 
 
 class CourseConfig(BaseModel):

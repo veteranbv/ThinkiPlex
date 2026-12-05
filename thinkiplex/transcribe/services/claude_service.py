@@ -59,7 +59,6 @@ def chunk_text(text: str, max_tokens: int) -> List[str]:
 
         # Rough estimate: 4 characters per token
         tokens_per_char = 0.25
-        max_chars = max_tokens / tokens_per_char
 
         for para in paragraphs:
             para_tokens = int(len(para) * tokens_per_char)

@@ -5,7 +5,7 @@ This module provides functions for running tasks in parallel.
 """
 
 import concurrent.futures
-from typing import Any, Callable, Iterable, List, TypeVar
+from typing import Callable, Iterable, List, TypeVar
 
 from .logging import get_logger
 

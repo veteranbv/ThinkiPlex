@@ -160,7 +160,7 @@ class TranscriptionProcessor:
         # Sort by episode number
         download_dirs.sort(key=lambda x: x[0])
 
-        for episode_number, dir_path in download_dirs:
+        for _, dir_path in download_dirs:
             try:
                 logger.info(f"Processing download directory: {dir_path.name}")
                 result = self.process_download_directory(
