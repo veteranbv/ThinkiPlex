@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from thinkiplex.utils.config import Config
-from thinkiplex.utils.exceptions import ConfigError, ValidationError
+from thinkiplex.utils.exceptions import ValidationError
 
 
 @pytest.fixture

@@ -24,8 +24,8 @@ from .converters import (
 )
 from .formatter import (
     create_cover_page,
-    create_toc_page,
     create_section_header,
+    create_toc_page,
 )
 
 logger = get_logger()
@@ -239,8 +239,7 @@ class PDFGenerator:
             # We'll set page numbers manually
             toc_sections = []
             current_page = 3  # Start after cover (1) and TOC (2)
-            current_module = None
-            
+
             # Scan through files to build TOC with page numbers
             for pdf_file in normalized_content_pdfs:
                 filename = Path(pdf_file).name
@@ -276,8 +275,6 @@ class PDFGenerator:
                             "level": 0,
                             "page": str(current_page)
                         })
-                        current_module = module_num
-                    
                     current_page += 1
                     continue
                 
@@ -339,11 +336,11 @@ class PDFGenerator:
             try:
                 norm_title = normalize_pdf_page_size(
                     title_page,
-                    output_file=self.temp_dir / f"norm_000_title_page.pdf"
+                    output_file=self.temp_dir / "norm_000_title_page.pdf"
                 )
                 norm_toc = normalize_pdf_page_size(
                     toc_page,
-                    output_file=self.temp_dir / f"norm_001_toc_page.pdf"
+                    output_file=self.temp_dir / "norm_001_toc_page.pdf"
                 )
                 all_normalized_pdfs = [norm_title, norm_toc] + normalized_content_pdfs
             except Exception as e:
@@ -501,8 +498,7 @@ class PDFGenerator:
             parts = filename.split("_", 3)
             if len(parts) >= 3:
                 module_num = int(parts[0])
-                subdir_num = int(parts[1])
-                
+
                 # Get the original filename (last part)
                 original_filename = parts[3] if len(parts) > 3 else ""
                 
@@ -515,7 +511,6 @@ class PDFGenerator:
                     module_dir_name = self._clean_name(f"Module {module_num}")
                     
                     # Try to find the real module name from the file system
-                    base_dir = Path(self.config.config["global"]["base_dir"])
                     course_id = None
                     for key in self.config.config:
                         if key.startswith("course:"):
@@ -871,8 +866,7 @@ class PDFGenerator:
         """
         bookmarks = []
         current_page = 0
-        current_module = None
-        
+
         for pdf_file in pdf_files:
             filename = Path(pdf_file).name
             
@@ -901,11 +895,9 @@ class PDFGenerator:
                         "level": 0,
                         "page": current_page
                     })
-                    current_module = module_num
-                
                 current_page += 1
                 continue
-            
+
             # Normal content file - handle normalized filenames
             # Extract the module number from the path
             if "norm_" in filename:
@@ -1090,7 +1082,6 @@ class PDFGenerator:
             module_name = self._clean_name(f"Module {module_num}")
             
             # Try to find the real module name from the file system
-            base_dir = Path(self.config.config["global"]["base_dir"])
             course_id = None
             for key in self.config.config:
                 if key.startswith("course:"):

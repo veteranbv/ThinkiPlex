@@ -229,7 +229,7 @@ def extract_audio(
         session_types = {}
 
     # Process each directory with video files, assigning sequential episode numbers starting from 01
-    for i, (dir_num, dir_name) in enumerate(video_dirs):
+    for i, (_, dir_name) in enumerate(video_dirs):
         # Assign sequential episode number starting from 1
         ep_num = f"{i + 1:02d}"  # Format as two digits with leading zero
 
@@ -632,7 +632,7 @@ def process_videos_for_plex(
         return [str(f) for f in existing_video_files]
 
     # Process each directory with video files, assigning sequential episode numbers starting from 01
-    for i, (dir_num, dir_name, video_file) in enumerate(video_dirs):
+    for i, (_, dir_name, video_file) in enumerate(video_dirs):
         # Assign sequential episode number starting from 1
         ep_num = f"{i + 1:02d}"  # Format as two digits with leading zero
 
@@ -655,7 +655,6 @@ def process_videos_for_plex(
 
         # Apply session type detection based on configured patterns
         dir_name_lower = dir_name.lower()
-        session_type_detected = False
 
         # Try to match session type patterns
         for session_key, session_info in session_types.items():
@@ -691,7 +690,6 @@ def process_videos_for_plex(
                         f"{session_key.replace('-', ' ').title()} focusing on {title}. Part of the {show_name} course.",
                     )
 
-                session_type_detected = True
                 break
 
         # Check if file already exists

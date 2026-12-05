@@ -955,12 +955,6 @@ def interactive_menu_transcription() -> None:
         if not course_name:
             return
 
-        # Get course configuration
-        from thinkiplex.utils.config import Config
-
-        config = Config()
-        course_config = config.get_course_config(course_name)
-
         # Select Claude model
         print("\n=== Available Claude Models ===")
         for i, model_name in enumerate(available_models, 1):
