@@ -8,8 +8,9 @@ import tempfile
 import pytest
 import yaml
 
+from tests.yaml_files import write_yaml
 from thinkiplex.utils.config import Config
-from thinkiplex.utils.exceptions import ConfigError, ValidationError
+from thinkiplex.utils.exceptions import ValidationError
 
 
 @pytest.fixture
@@ -62,24 +63,35 @@ def test_set_configuration_value(config, temp_config_file):
     assert config2.get("global.video_quality") == "1080p"
 
 
+def test_write_yaml_round_trip(tmp_path):
+    path = tmp_path / "course.yaml"
+    write_yaml(path, {"course": "café"})
+
+    with open(path, encoding="utf-8") as handle:
+        assert yaml.safe_load(handle) == {"course": "café"}
+
+
 def test_validation_error():
     """Test validation error for invalid configuration."""
-    with tempfile.NamedTemporaryFile(suffix=".yaml", delete=False) as f:
-        config = {
+    fd, name = tempfile.mkstemp(suffix=".yaml")
+    os.close(fd)
+    write_yaml(
+        name,
+        {
             "global": {
                 "base_dir": "/tmp/thinkiplex",
-                "video_quality": "invalid-quality",  # Invalid value
+                "video_quality": "invalid-quality",
                 "extract_audio": True,
                 "audio_quality": 0,
                 "audio_format": "mp3",
                 "ffmpeg_presentation_merge": True,
             },
             "courses": {},
-        }
-        yaml.dump(config, f)
-    
+        },
+    )
+
     try:
         with pytest.raises(ValidationError):
-            Config(config_file=f.name)
+            Config(config_file=name)
     finally:
-        os.unlink(f.name)
+        os.unlink(name)
