@@ -349,7 +349,7 @@ class ClaudeService:
         except Exception as e:
             error_msg = f"Error reading prompt file '{full_path}': {str(e)}"
             logger.error(error_msg)
-            raise ConfigError(error_msg)
+            raise ConfigError(error_msg) from e
 
     def chunk_and_summarize(self, text: str, prompt_type: Optional[str] = None) -> str:
         """
@@ -399,7 +399,7 @@ class ClaudeService:
 
         except Exception as e:
             logger.error(f"Error in chunk_and_summarize: {str(e)}")
-            raise AIProcessingError(f"Error processing text with Claude: {str(e)}")
+            raise AIProcessingError(f"Error processing text with Claude: {str(e)}") from e
 
     def process_text(self, prompt: str) -> str:
         """
@@ -427,13 +427,13 @@ class ClaudeService:
 
         except AuthenticationError as e:
             logger.error(f"Authentication error with Claude API: {str(e)}")
-            raise AIProcessingError(f"Authentication error with Claude API: {str(e)}")
+            raise AIProcessingError(f"Authentication error with Claude API: {str(e)}") from e
         except APIConnectionError as e:
             logger.error(f"Connection error with Claude API: {str(e)}")
-            raise AIProcessingError(f"Connection error with Claude API: {str(e)}")
+            raise AIProcessingError(f"Connection error with Claude API: {str(e)}") from e
         except APIError as e:
             logger.error(f"API error with Claude API: {str(e)}")
-            raise AIProcessingError(f"API error with Claude API: {str(e)}")
+            raise AIProcessingError(f"API error with Claude API: {str(e)}") from e
         except Exception as e:
             logger.error(f"Unexpected error with Claude API: {str(e)}")
-            raise AIProcessingError(f"Unexpected error with Claude API: {str(e)}")
+            raise AIProcessingError(f"Unexpected error with Claude API: {str(e)}") from e

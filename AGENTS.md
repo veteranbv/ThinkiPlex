@@ -9,7 +9,7 @@ downloaded course media.
 CI runs lint only. The unit tests fail on `main` today (the config fixture
 writes a str to a binary temp file, and the parallel tests submit local
 functions that cannot be pickled); fix them before adding pytest to CI. Ruff
-ignores three rules as a baseline in `pyproject.toml`; remove each one once
+ignores one rule as a baseline in `pyproject.toml`; remove each one once
 its findings are fixed.
 
 Run before pushing:

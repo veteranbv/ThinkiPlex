@@ -694,7 +694,7 @@ class PDFGenerator:
                 clean = re.sub(r'[_\.-]', ' ', filename)
                 clean = " ".join(word.capitalize() for word in clean.split())
                 return clean
-            except:
+            except Exception:
                 return filename
     
     def _clean_name(self, name: str) -> str:

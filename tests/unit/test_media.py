@@ -101,6 +101,33 @@ def test_extract_audio_success(mock_run, media_processor, temp_dir, setup_test_f
     assert audio_path in call_args  # Output path is last argument
 
 
+def test_process_episodes_parallel_runs_nested_worker(media_processor):
+    """The episode worker is a closure over the processor. It must run."""
+    episode = {
+        "video_path": "video.mp4",
+        "plex_path": "plex.mp4",
+        "audio_dir": "audio",
+        "metadata": {"title": "Lesson"},
+    }
+    with patch.object(media_processor, "process_episode", return_value=True) as process:
+        results = media_processor.process_episodes_parallel([episode], max_workers=1)
+
+    assert results == [True]
+    process.assert_called_once_with("video.mp4", "plex.mp4", "audio", {"title": "Lesson"})
+
+
+def test_extract_audio_batch_runs_nested_worker(media_processor):
+    """The audio worker is a closure over the processor. It must run."""
+    video = ("video.mp4", "audio.mp3", {"title": "Lesson"})
+    with patch.object(
+        media_processor, "extract_audio_from_video", return_value=True
+    ) as extract:
+        results = media_processor.extract_audio_batch([video], max_workers=1)
+
+    assert results == [True]
+    extract.assert_called_once_with("video.mp4", "audio.mp3", {"title": "Lesson"})
+
+
 @patch("subprocess.run", side_effect=Exception("ffmpeg error"))
 def test_extract_audio_failure(mock_run, media_processor, temp_dir, setup_test_file):
     """Test audio extraction failure."""

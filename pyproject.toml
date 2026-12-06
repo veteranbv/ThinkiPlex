@@ -87,4 +87,5 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "B", "I"]
 # Remaining baseline. Remove a rule once its findings are fixed.
-ignore = ["B904", "E501", "E722"]
+# B904, E722, B007, E741, F401, F541, F841, and I001 left this list once fixed.
+ignore = ["E501"]
