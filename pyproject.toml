@@ -88,4 +88,5 @@ line-length = 100
 select = ["E", "F", "B", "I"]
 # Baseline (2026-11-25): rules with existing findings in the package, ignored
 # so CI can enforce the rest. Remove each one once its findings are fixed.
-ignore = ["B007", "B904", "E501", "E722", "E741", "F401", "F541", "F841", "I001"]
+# B904 and E722 left this list once their findings were fixed.
+ignore = ["B007", "E501", "E741", "F401", "F541", "F841", "I001"]
