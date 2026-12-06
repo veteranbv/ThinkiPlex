@@ -251,13 +251,11 @@ class MediaProcessor:
                 - plex_path: Path to the target Plex video file
                 - audio_dir: Directory to store extracted audio
                 - metadata: Dictionary of metadata to add
-            max_workers: Maximum number of worker processes
 
         Returns:
             List of results (True for success, False for failure)
         """
 
-        # Define worker function
         def process_episode_worker(data: Dict[str, any]) -> bool:
             try:
                 return self.process_episode(
@@ -267,7 +265,6 @@ class MediaProcessor:
                 logger.error(f"Error processing episode: {e}")
                 return False
 
-        # Use parallel_map utility
         logger.info(
             f"Processing {len(episodes_data)} episodes in parallel with {max_workers} workers"
         )
@@ -285,7 +282,6 @@ class MediaProcessor:
 
         Args:
             videos: List of (video_path, audio_path, metadata) tuples
-            max_workers: Maximum number of worker processes
 
         Returns:
             List of results (True for success, False for failure)
