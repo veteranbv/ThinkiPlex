@@ -12,8 +12,8 @@ import yaml
 from pydantic import ValidationError as PydanticValidationError
 
 from .exceptions import ConfigError, ValidationError
-from .schemas import ThinkiPlexConfig
 from .logging import get_logger
+from .schemas import ThinkiPlexConfig
 
 logger = get_logger()
 

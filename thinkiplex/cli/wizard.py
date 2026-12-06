@@ -48,28 +48,6 @@ def load_existing_config():
     }
 
 
-# Load course data from .env file
-def load_env_data():
-    """Load course data from .env file if it exists."""
-    env_file = Path(".env")
-    if not env_file.exists():
-        return {}
-
-    env_data = {}
-    with open(env_file, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                key, value = line.split("=", 1)
-                # Remove quotes if present
-                value = value.strip("\"'")
-                env_data[key] = value
-
-    return env_data
-
-
 # Validate course link
 def validate_course_link(answers, current):
     """Validate that the course link is a valid Thinkific URL."""
@@ -97,21 +75,6 @@ def get_course_name_from_url(url):
     return ""
 
 
-# Detect existing courses
-def detect_existing_courses():
-    """Detect existing courses in the data directory."""
-    courses = []
-
-    # Check downloads directory
-    downloads_dir = Path("data/courses")
-    if downloads_dir.exists():
-        for item in downloads_dir.iterdir():
-            if item.is_dir():
-                courses.append(item.name)
-
-    return courses
-
-
 # Main wizard function
 def setup_wizard():
     """Run the setup wizard to configure ThinkiPlex."""
@@ -133,10 +96,6 @@ def setup_wizard():
 
     # Load existing configuration
     config = load_existing_config()
-    env_data = load_env_data()
-
-    # Detect existing courses
-    existing_courses = detect_existing_courses()
 
     # Global settings
     questions = [
@@ -393,11 +352,11 @@ def setup_wizard():
         course_name = get_course_name_from_url(course_answers["course_link"])
         if not course_name:
             course_name = course_answers["show_name"].lower().replace(" ", "-")
-        print(f"\nYou can now process your course with:")
+        print("\nYou can now process your course with:")
         print(f"  thinkiplex --course {course_name}")
     elif answers["action"] == "edit":
         course_name = edit_answers["course"]
-        print(f"\nYou can now process your updated course with:")
+        print("\nYou can now process your updated course with:")
         print(f"  thinkiplex --course {course_name}")
 
     # Create PHP environment file if needed

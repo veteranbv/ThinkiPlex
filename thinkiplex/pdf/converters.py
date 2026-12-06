@@ -4,7 +4,6 @@ Converters for different file types to PDF.
 This module provides functions to convert various file types to PDF format.
 """
 
-import io
 import os
 import tempfile
 from pathlib import Path
@@ -78,7 +77,7 @@ def normalize_pdf_page_size(
                 # Check if this is a standard paper size (or its rotated version)
                 detected_paper_size = None
                 if standard_sizes:
-                    for paper_name, (std_width, std_height) in standard_paper_sizes.items():
+                    for _, (std_width, std_height) in standard_paper_sizes.items():
                         # Check both orientations with some tolerance (1%)
                         if (abs(current_width - std_width) / std_width <= 0.01 and
                             abs(current_height - std_height) / std_height <= 0.01):

@@ -3,8 +3,7 @@ Tests for the media processing utilities.
 """
 
 import os
-import shutil
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 import pytest
 
@@ -61,8 +60,8 @@ def test_add_video_metadata_success(mock_run, media_processor, temp_dir, setup_t
     video_path = setup_test_file
     metadata = {"title": "Test Video", "show": "Test Show"}
     
-    # Mock shutil.move to avoid actually moving files
-    with patch("shutil.move") as mock_move:
+    # Patch move so the test file is not renamed.
+    with patch("shutil.move"):
         result = media_processor.add_video_metadata(str(video_path), metadata)
     
     assert result is True

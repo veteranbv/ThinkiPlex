@@ -108,8 +108,6 @@ class PHPDownloader:
             except Exception as e:
                 logger.warning(f"Failed to copy existing tracking file: {e}")
 
-        # Set up environment file
-        env_file = self.base_dir / "config" / "php_downloader.env"
         php_env_file = self.php_script.parent / ".env"
 
         # Create a new environment file with the provided parameters
@@ -205,7 +203,6 @@ VIDEO_DOWNLOAD_QUALITY="{video_quality}"
             with open(json_file, "r") as f:
                 course_data = json.load(f)
                 course_folder = course_data["course"]["slug"]
-                course_name = course_data["course"]["name"]
         except Exception as e:
             logger.error(f"Error reading JSON file: {e}")
             return False
@@ -223,9 +220,6 @@ VIDEO_DOWNLOAD_QUALITY="{video_quality}"
 
         # Create the target directory if it doesn't exist
         os.makedirs(target_dir, exist_ok=True)
-
-        # Check if we have an existing tracking file in the downloads directory
-        existing_tracking_file = target_dir / ".download_tracking"
 
         # Set up environment variables
         env = os.environ.copy()
@@ -474,8 +468,6 @@ VIDEO_DOWNLOAD_QUALITY="{video_quality}"
         php_json_file = php_course_dir / json_file.name
         shutil.copy2(json_file, php_json_file)
 
-        # Set up environment file
-        env_file = self.base_dir / "config" / "php_downloader.env"
         php_env_file = self.php_script.parent / ".env"
 
         # Create a new environment file with the provided parameters
@@ -588,7 +580,11 @@ VIDEO_DOWNLOAD_QUALITY="{video_quality}"
 
             for new_lesson in new_chapter.get("lessons", []):
                 current_lesson = next(
-                    (l for l in current_chapter.get("lessons", []) if l["id"] == new_lesson["id"]),
+                    (
+                        lesson
+                        for lesson in current_chapter.get("lessons", [])
+                        if lesson["id"] == new_lesson["id"]
+                    ),
                     None,
                 )
                 if not current_lesson:

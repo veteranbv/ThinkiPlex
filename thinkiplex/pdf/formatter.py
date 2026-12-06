@@ -255,8 +255,7 @@ def create_toc_page(
     # Create HTML for the TOC page
     toc_items = ""
     current_level = -1
-    current_module = None
-    
+
     for section in sections:
         level = section.get("level", 0)
         section_title = section.get("title", "")
@@ -264,7 +263,6 @@ def create_toc_page(
         
         # For module-level entries (level 0)
         if level == 0:
-            current_module = section_title
             # Add a visual separator if not the first module
             if current_level != -1:
                 toc_items += '<div class="module-separator"></div>'
