@@ -401,7 +401,7 @@ class TranscriptionProcessor:
             )
             return self.assemblyai_service.format_transcript(transcript)
         except Exception as e:
-            raise TranscriptionError(f"Failed to transcribe audio: {str(e)}")
+            raise TranscriptionError(f"Failed to transcribe audio: {str(e)}") from e
 
     def generate_ai_summary(self, transcript_text: str, context: str, prompt_type: str) -> str:
         """Generate an AI summary of the transcript.
@@ -419,4 +419,4 @@ class TranscriptionProcessor:
                 transcript_text + "\n\n" + context, prompt_type
             )
         except Exception as e:
-            raise AIProcessingError(f"Failed to generate AI summary: {str(e)}")
+            raise AIProcessingError(f"Failed to generate AI summary: {str(e)}") from e
