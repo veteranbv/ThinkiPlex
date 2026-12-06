@@ -67,15 +67,15 @@ class AssemblyAIService:
 
         except aai.APIError as e:
             logger.error(f"AssemblyAI API error: {str(e)}")
-            raise TranscriptionError(f"AssemblyAI API error: {str(e)}")
+            raise TranscriptionError(f"AssemblyAI API error: {str(e)}") from e
 
-        except FileNotFoundError:
+        except FileNotFoundError as e:
             logger.error(f"Audio file not found: {audio_path}")
-            raise FileNotFoundError(f"Audio file not found: {audio_path}")
+            raise FileNotFoundError(f"Audio file not found: {audio_path}") from e
 
         except Exception as e:
             logger.exception(f"Unexpected error transcribing audio: {str(e)}")
-            raise TranscriptionError(f"Unexpected error transcribing audio: {str(e)}")
+            raise TranscriptionError(f"Unexpected error transcribing audio: {str(e)}") from e
 
     def format_transcript(self, transcript: aai.Transcript) -> str:
         """
@@ -104,11 +104,11 @@ class AssemblyAIService:
 
         except AttributeError as e:
             logger.error(f"Error formatting transcript: {str(e)}")
-            raise TranscriptionError("Invalid transcript format")
+            raise TranscriptionError("Invalid transcript format") from e
 
         except Exception as e:
             logger.exception(f"Unexpected error formatting transcript: {str(e)}")
-            raise TranscriptionError(f"Unexpected error formatting transcript: {str(e)}")
+            raise TranscriptionError(f"Unexpected error formatting transcript: {str(e)}") from e
 
     def delete_transcript(self, transcript_id: str) -> None:
         """
@@ -127,8 +127,8 @@ class AssemblyAIService:
 
         except aai.APIError as e:
             logger.error(f"AssemblyAI API error deleting transcript: {str(e)}")
-            raise TranscriptionError(f"AssemblyAI API error deleting transcript: {str(e)}")
+            raise TranscriptionError(f"AssemblyAI API error deleting transcript: {str(e)}") from e
 
         except Exception as e:
             logger.exception(f"Unexpected error deleting transcript: {str(e)}")
-            raise TranscriptionError(f"Unexpected error deleting transcript: {str(e)}")
+            raise TranscriptionError(f"Unexpected error deleting transcript: {str(e)}") from e
