@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
+from thinkiplex.utils.dotenv_writer import write_php_env_file
+
 logger = logging.getLogger(__name__)
 
 
@@ -50,38 +52,14 @@ def run_php_downloader(
 
     # Create a new environment file with the provided parameters
     try:
-        if json_file:
-            env_content = f"""# For downloading all content, use the course link.
-COURSE_LINK=""
-
-# For selective content downloads, use the JSON file created from Thinki Parser.
-# Copy the file to Thinki Downloader root folder (where thinkidownloader3.php is there).
-# Specify the file name below. Ex. COURSE_DATA_FILE="modified-course.json"
-COURSE_DATA_FILE="{json_file}"
-
-CLIENT_DATE="{client_date}"
-COOKIE_DATA="{cookie_data}"
-
-# Quality Available: "Original File", "1080p", "720p", "540p", "360p", "224p"
-VIDEO_DOWNLOAD_QUALITY="{video_quality}"
-"""
-        else:
-            env_content = f"""# For downloading all content, use the course link.
-COURSE_LINK="{course_link}"
-
-# For selective content downloads, use the JSON file created from Thinki Parser.
-# Copy the file to Thinki Downloader root folder (where thinkidownloader3.php is there).
-# Specify the file name below. Ex. COURSE_DATA_FILE="modified-course.json"
-COURSE_DATA_FILE=""
-
-CLIENT_DATE="{client_date}"
-COOKIE_DATA="{cookie_data}"
-
-# Quality Available: "Original File", "1080p", "720p", "540p", "360p", "224p"
-VIDEO_DOWNLOAD_QUALITY="{video_quality}"
-"""
-        with open(php_env_file, "w") as dest:
-            dest.write(env_content)
+        write_php_env_file(
+            php_env_file,
+            course_link="" if json_file else course_link,
+            course_data_file=str(json_file) if json_file else "",
+            client_date=client_date,
+            cookie_data=cookie_data,
+            video_quality=video_quality,
+        )
     except Exception as e:
         logger.error(f"Error creating environment file: {e}")
         return False
