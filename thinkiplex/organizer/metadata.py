@@ -46,26 +46,38 @@ class MetadataExtractor:
         Returns:
             Tuple of (title, description) or (None, None) if not found
         """
-        if not self.course_data:
+        if not isinstance(self.course_data, dict) or not self.course_data:
             return None, None
 
         # Try to find the content in the course data
-        if "contents" in self.course_data:
-            for content in self.course_data["contents"]:
+        contents = self.course_data.get("contents")
+        if isinstance(contents, list):
+            for content in contents:
+                if not isinstance(content, dict):
+                    continue
                 # Check if this content matches the episode number
                 content_id = content.get("id", "")
                 if str(content_id) == str(ep_num) or content.get("position") == ep_num:
                     title = content.get("name", "")
                     description = content.get("description", "")
-                    return title, description
+                    return (
+                        str(title) if title is not None else "",
+                        str(description) if description is not None else "",
+                    )
 
         # Try to find in chapters
-        if "chapters" in self.course_data:
-            for chapter in self.course_data["chapters"]:
+        chapters = self.course_data.get("chapters")
+        if isinstance(chapters, list):
+            for chapter in chapters:
+                if not isinstance(chapter, dict):
+                    continue
                 if chapter.get("position") == ep_num:
                     title = chapter.get("name", "")
                     description = chapter.get("description", "")
-                    return title, description
+                    return (
+                        str(title) if title is not None else "",
+                        str(description) if description is not None else "",
+                    )
 
         return None, None
 

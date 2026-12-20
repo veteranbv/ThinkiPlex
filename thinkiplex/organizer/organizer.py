@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from ..utils.logging import get_logger
+from ..utils.paths import (
+    build_plex_episode_filename,
+    resolve_within,
+    sanitize_path_component,
+)
 from .media import MediaProcessor
 from .metadata import MetadataExtractor
 
@@ -57,9 +62,11 @@ class CourseOrganizer:
 
     def _create_directories(self) -> None:
         """Create necessary directory structure."""
-        # Create Plex directory structure
-        self.plex_show_dir = self.plex_base_dir / self.show_name
-        self.plex_season_dir = self.plex_show_dir / f"Season {self.season}"
+        # Create Plex directory structure with sanitized, contained components
+        safe_show = sanitize_path_component(self.show_name, fallback="show")
+        safe_season = sanitize_path_component(self.season, fallback="01")
+        self.plex_show_dir = resolve_within(self.plex_base_dir, safe_show)
+        self.plex_season_dir = resolve_within(self.plex_show_dir, f"Season {safe_season}")
 
         os.makedirs(self.plex_show_dir, exist_ok=True)
         os.makedirs(self.plex_season_dir, exist_ok=True)
@@ -109,11 +116,15 @@ class CourseOrganizer:
         # Format episode number with leading zero if needed
         ep_num_padded = f"{ep_num:02d}"
 
-        # Define target filename in Plex directory
-        plex_filename = (
-            f"{self.show_name} - s{self.season}e{ep_num_padded} - {title}.mp4"
+        # Define sanitized, contained target filename in Plex directory
+        plex_filename = build_plex_episode_filename(
+            show_name=self.show_name,
+            season=self.season,
+            episode=ep_num_padded,
+            title=title,
+            extension=".mp4",
         )
-        plex_filepath = os.path.join(self.plex_season_dir, plex_filename)
+        plex_filepath = str(resolve_within(self.plex_season_dir, plex_filename))
 
         logger.info(f"Processing Episode {ep_num}: {title}")
 
