@@ -15,7 +15,13 @@ from typing import Dict, List, Optional
 
 from thinkiplex.downloader.php_wrapper import PHPDownloader
 from thinkiplex.utils import Config
-from thinkiplex.utils.paths import resolve_within, sanitize_filename, sanitize_path_component
+from thinkiplex.utils.paths import (
+    apply_media_permissions,
+    build_plex_episode_filename,
+    resolve_within,
+    sanitize_filename,
+    sanitize_path_component,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +171,7 @@ def extract_audio_to_original_directory(
         subprocess.run(ffmpeg_cmd, check=True, capture_output=True)
         if not staged_output.is_file() or staged_output.stat().st_size == 0:
             raise RuntimeError(f"ffmpeg produced empty audio output for {video_file}")
+        apply_media_permissions(staged_output, output_file, source_path=video_file)
         os.replace(staged_output, output_file)
         logger.info(f"Audio extraction complete: {output_file}")
         return output_file
@@ -275,10 +282,14 @@ def extract_audio(
 
         logger.info(f"Processing {title}")
 
-        # Create sanitized output filename within output_dir
+        # Create sanitized output filename within output_dir, preserving episode identity
         safe_format = sanitize_path_component(audio_format, fallback="mp3")
-        output_filename = sanitize_filename(
-            f"{show_name} - s{season}e{ep_num} - {title}.{safe_format}"
+        output_filename = build_plex_episode_filename(
+            show_name=show_name,
+            season=season,
+            episode=ep_num,
+            title=title,
+            extension=f".{safe_format}",
         )
         output_file = resolve_within(output_dir, output_filename)
 
@@ -385,6 +396,7 @@ def extract_audio(
             )
             if not staged_output.is_file() or staged_output.stat().st_size == 0:
                 raise RuntimeError(f"ffmpeg produced empty audio output for {title}")
+            apply_media_permissions(staged_output, output_file, source_path=video_file)
             os.replace(staged_output, output_file)
             logger.info(f"Processed {title}")
             processed_files.append(str(output_file))
@@ -615,10 +627,14 @@ def process_videos_for_plex(
 
         logger.info(f"Processing video {title}")
 
-        # Get original file extension and sanitize the Plex target filename
+        # Get original file extension and build a collision-free Plex target filename
         video_ext = os.path.splitext(video_file)[1]
-        output_filename = sanitize_filename(
-            f"{show_name} - s{season}e{ep_num} - {title}{video_ext}"
+        output_filename = build_plex_episode_filename(
+            show_name=show_name,
+            season=season,
+            episode=ep_num,
+            title=title,
+            extension=video_ext,
         )
         output_file = resolve_within(output_dir, output_filename)
 
@@ -731,6 +747,7 @@ def process_videos_for_plex(
             if not staged_output.is_file() or staged_output.stat().st_size == 0:
                 raise RuntimeError(f"ffmpeg produced empty video output for {title}")
 
+            apply_media_permissions(staged_output, output_file, source_path=video_file)
             os.replace(staged_output, output_file)
 
             logger.info(f"Processed video {title} with metadata")

@@ -51,7 +51,7 @@ UpdateSourceVideo ==
     /\ UNCHANGED <<phase, destState, stagedState, strayTemp, runs, faultsLeft>>
 
 \* Begin a sync pass; stray hidden temp files in output_dir are ignored.
-StartSyncRun == \* thinkiplex/organizer/audio.py:605-623
+StartSyncRun == \* thinkiplex/organizer/audio.py:617-639
     /\ phase \in {"idle", "done", "failed"}
     /\ runs < MaxRuns
     /\ phase' = "checking_file"
@@ -60,7 +60,7 @@ StartSyncRun == \* thinkiplex/organizer/audio.py:605-623
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, faultsLeft>>
 
 \* Per-file freshness check skips ONLY when exact target file exists and matches sourceVer.
-PerFileFreshSkip == \* thinkiplex/organizer/audio.py:669-688
+PerFileFreshSkip == \* thinkiplex/organizer/audio.py:685-704
     /\ phase = "checking_file"
     /\ destState = sourceVer
     /\ phase' = "done"
@@ -68,7 +68,7 @@ PerFileFreshSkip == \* thinkiplex/organizer/audio.py:669-688
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, faultsLeft>>
 
 \* Target is absent or stale (destState /= sourceVer): allocate unique sibling temp file.
-AllocateStagedTemp == \* thinkiplex/organizer/audio.py:691-697
+AllocateStagedTemp == \* thinkiplex/organizer/audio.py:707-713
     /\ phase = "checking_file"
     /\ destState /= sourceVer
     /\ phase' = "staging_output"
@@ -76,7 +76,7 @@ AllocateStagedTemp == \* thinkiplex/organizer/audio.py:691-697
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg writes complete valid output into staged sibling temp file.
-FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:724-729
+FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:740-745
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ phase' = "verifying_output"
@@ -84,7 +84,7 @@ FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:724-729
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg exits 0 but leaves an empty staged file (caught by size check).
-FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:731-732
+FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:747-748
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ faultsLeft > 0
@@ -93,7 +93,7 @@ FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:731-732
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, lastRunSucceeded>>
 
 \* ffmpeg fails with non-zero exit; finally removes staged temp file and preserves destState.
-FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:738-745
+FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:755-762
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -103,7 +103,7 @@ FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:738-745
 
 \* Unhandled process crash (SIGKILL) mid-ffmpeg leaves a hidden orphan temp file,
 \* never corrupting destState.
-CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:724-729
+CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:740-745
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -113,7 +113,7 @@ CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:724-729
     /\ UNCHANGED <<sourceVer, destState, runs, lastRunSucceeded>>
 
 \* Empty staged file is rejected before os.replace and unlinked in finally.
-RejectEmptyStaged == \* thinkiplex/organizer/audio.py:731-745
+RejectEmptyStaged == \* thinkiplex/organizer/audio.py:747-762
     /\ phase = "verifying_output"
     /\ stagedState = "empty"
     /\ phase' = "failed"
@@ -121,7 +121,7 @@ RejectEmptyStaged == \* thinkiplex/organizer/audio.py:731-745
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* Verified non-empty staged file atomically replaces output_file (os.replace).
-AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:734
+AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:750-751
     /\ phase = "verifying_output"
     /\ stagedState \in {"v1", "v2"}
     /\ phase' = "done"
@@ -131,7 +131,7 @@ AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:734
     /\ UNCHANGED <<sourceVer, strayTemp, runs, faultsLeft>>
 
 \* MediaProcessor.add_video_metadata atomic in-place metadata rewrite via unique sibling temp.
-MetadataRewriteCommit == \* thinkiplex/organizer/media.py:114-139
+MetadataRewriteCommit == \* thinkiplex/organizer/media.py:115-143
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ runs < MaxRuns
@@ -139,7 +139,7 @@ MetadataRewriteCommit == \* thinkiplex/organizer/media.py:114-139
     /\ UNCHANGED <<phase, sourceVer, destState, stagedState, strayTemp, faultsLeft, lastRunSucceeded>>
 
 \* MediaProcessor.add_video_metadata failure leaves destState intact and cleans up temp.
-MetadataRewriteFail == \* thinkiplex/organizer/media.py:140-148
+MetadataRewriteFail == \* thinkiplex/organizer/media.py:144-152
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ faultsLeft > 0

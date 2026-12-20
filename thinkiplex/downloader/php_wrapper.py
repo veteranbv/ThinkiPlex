@@ -167,7 +167,12 @@ class PHPDownloader:
             base_dir_template = self.config.config["global"].get("base_dir")
             if base_dir_template and "{course_name}" in str(base_dir_template):
                 formatted = str(base_dir_template).format(course_name=safe_folder)
-                return resolve_within(self.base_dir, formatted)
+                if "\\" in formatted or formatted.startswith("/"):
+                    raise ValueError(f"Unsafe configured base_dir template: {formatted!r}")
+                segments = [seg for seg in formatted.split("/") if seg and seg != "."]
+                if not segments:
+                    raise ValueError(f"Empty configured base_dir template: {formatted!r}")
+                return resolve_within(self.base_dir, *segments)
         courses_root = self.base_dir / "data" / "courses"
         return resolve_within(courses_root, safe_folder, "downloads")
 

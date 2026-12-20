@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from thinkiplex.organizer.audio import process_videos_for_plex
+from thinkiplex.organizer.audio import extract_audio, process_videos_for_plex
 from thinkiplex.organizer.media import MediaProcessor
 from thinkiplex.utils.exceptions import MediaProcessingError
 
@@ -132,3 +133,43 @@ def test_media_processor_add_video_metadata_preserves_original_on_failure(tmp_pa
     assert seen_cmd[-1] != str(video)
     assert video.read_bytes() == b"original-video-bytes"
     assert not list(tmp_path.glob(".*.tmp-*"))
+
+
+def test_long_show_name_keeps_episodes_distinct_and_preserves_media_permissions(
+    tmp_path: Path,
+) -> None:
+    """Regression: 250-char show names do not collide episodes and published media stays readable (not 0600)."""
+    course_dir = tmp_path / "downloads"
+    for ep, content in [("01. Intro", b"video-ep-1"), ("02. Next", b"video-ep-2")]:
+        ep_dir = course_dir / ep
+        ep_dir.mkdir(parents=True)
+        vid = ep_dir / "lesson.mp4"
+        vid.write_bytes(content)
+        os.chmod(vid, 0o644)
+
+    plex_video_dir = tmp_path / "plex-video"
+    plex_audio_dir = tmp_path / "plex-audio"
+    long_show = "A" * 250
+
+    def fake_ffmpeg(cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"rendered-media-payload")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    with patch("subprocess.run", side_effect=fake_ffmpeg):
+        videos = process_videos_for_plex(course_dir, plex_video_dir, show_name=long_show, season="01")
+        audios = extract_audio(course_dir, plex_audio_dir, show_name=long_show, season="01")
+
+    assert len(videos) == 2
+    assert len(set(videos)) == 2
+    assert any("s01e01" in Path(p).name for p in videos)
+    assert any("s01e02" in Path(p).name for p in videos)
+    for path_str in videos + audios:
+        assert stat.S_IMODE(Path(path_str).stat().st_mode) == 0o644
+
+    # Refreshing an existing 0o640 target preserves its exact 0o640 permissions
+    first_target = Path(videos[0])
+    os.chmod(first_target, 0o640)
+    processor = MediaProcessor({"extract_audio": False})
+    with patch("subprocess.run", side_effect=fake_ffmpeg):
+        assert processor.add_video_metadata(str(first_target), {"title": "Updated"}) is True
+    assert stat.S_IMODE(first_target.stat().st_mode) == 0o640

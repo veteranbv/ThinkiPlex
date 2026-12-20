@@ -146,3 +146,34 @@ def test_write_php_env_file_replaces_world_readable_target_atomically_0600(tmp_p
 
     assert "secret_cookie" in target.read_text(encoding="utf-8")
     assert not list(tmp_path.glob(".*.tmp-*"))
+
+
+def test_sample_relative_base_dir_template_resolves_and_rejects_escape(tmp_path: Path) -> None:
+    """Regression: config/thinkiplex.yaml.sample base_dir './data/courses/{course_name}/downloads' works while escapes fail."""
+    from tests.yaml_files import write_yaml
+    from thinkiplex.utils.config import Config
+
+    cfg_path = tmp_path / "thinkiplex.yaml"
+    write_yaml(
+        cfg_path,
+        {
+            "global": {
+                "base_dir": "./data/courses/{course_name}/downloads",
+                "video_quality": "720p",
+                "extract_audio": True,
+                "audio_quality": 0,
+                "audio_format": "mp3",
+            },
+            "courses": {},
+        },
+    )
+    cfg = Config(str(cfg_path))
+    downloader = PHPDownloader(tmp_path, config=cfg)
+
+    resolved = downloader._downloads_dir_for("demo-course")
+    assert resolved == (tmp_path / "data" / "courses" / "demo-course" / "downloads").resolve()
+
+    # Traversal inside a configured template must still fail closed
+    cfg.set("global.base_dir", "./../../escape/{course_name}")
+    with pytest.raises(ValueError):
+        downloader._downloads_dir_for("demo-course")

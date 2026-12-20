@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from ..utils.exceptions import FileSystemError, MediaProcessingError
 from ..utils.logging import get_logger
 from ..utils.parallel import parallel_map
+from ..utils.paths import apply_media_permissions
 
 logger = get_logger()
 
@@ -131,6 +132,9 @@ class MediaProcessor:
 
             # Run ffmpeg
             subprocess.run(cmd, check=True)
+
+            # Restore original file permissions before atomic swap
+            apply_media_permissions(Path(temp_path), target)
 
             # Atomically replace original file with staged temp file
             os.replace(temp_path, video_path)

@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from ..utils.logging import get_logger
-from ..utils.paths import resolve_within, sanitize_filename, sanitize_path_component
+from ..utils.paths import (
+    build_plex_episode_filename,
+    resolve_within,
+    sanitize_path_component,
+)
 from .media import MediaProcessor
 from .metadata import MetadataExtractor
 
@@ -113,8 +117,12 @@ class CourseOrganizer:
         ep_num_padded = f"{ep_num:02d}"
 
         # Define sanitized, contained target filename in Plex directory
-        plex_filename = sanitize_filename(
-            f"{self.show_name} - s{self.season}e{ep_num_padded} - {title}.mp4"
+        plex_filename = build_plex_episode_filename(
+            show_name=self.show_name,
+            season=self.season,
+            episode=ep_num_padded,
+            title=title,
+            extension=".mp4",
         )
         plex_filepath = str(resolve_within(self.plex_season_dir, plex_filename))
 

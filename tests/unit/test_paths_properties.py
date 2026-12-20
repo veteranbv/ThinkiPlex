@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 from thinkiplex.utils.paths import (
     WINDOWS_RESERVED_NAMES,
+    build_plex_episode_filename,
     extract_course_slug,
     is_valid_thinkific_course_url,
     resolve_within,
@@ -215,3 +216,55 @@ def test_resolve_within_rejects_symlink_escape(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="escapes base directory"):
         resolve_within(base, "link", "secret.txt")
+
+
+@pytest.mark.property
+@given(
+    show_name=st.one_of(
+        _ARBITRARY_TEXT,
+        st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ ", min_size=180, max_size=300),
+    ),
+    title=_ARBITRARY_TEXT,
+    season=st.integers(min_value=1, max_value=99).map(lambda n: f"{n:02d}"),
+    ep1=st.integers(min_value=1, max_value=98),
+    ext=st.sampled_from([".mp4", ".mkv", ".mp3"]),
+    max_bytes=st.integers(min_value=32, max_value=255),
+)
+@example(
+    show_name="A" * 250,
+    title="Introduction to Course Concepts",
+    season="01",
+    ep1=1,
+    ext=".mp4",
+    max_bytes=255,
+)
+@example(
+    show_name="日本語コース" * 50,
+    title="レッスン" * 40,
+    season="02",
+    ep1=9,
+    ext=".mp4",
+    max_bytes=64,
+)
+def test_build_plex_episode_filename_preserves_episode_identity_under_truncation(
+    show_name: str,
+    title: str,
+    season: str,
+    ep1: int,
+    ext: str,
+    max_bytes: int,
+) -> None:
+    """Long show names or titles never truncate away season/episode tags or collide episodes."""
+    e1 = f"{ep1:02d}"
+    e2 = f"{ep1 + 1:02d}"
+    name1 = build_plex_episode_filename(show_name, season, e1, title, ext, max_bytes=max_bytes)
+    name2 = build_plex_episode_filename(show_name, season, e2, title, ext, max_bytes=max_bytes)
+
+    assert len(name1.encode("utf-8")) <= max_bytes
+    assert len(name2.encode("utf-8")) <= max_bytes
+    assert f"s{season}e{e1}" in name1
+    assert f"s{season}e{e2}" in name2
+    assert name1 != name2
+    assert name1.endswith(ext)
+    assert name2.endswith(ext)
+    assert "/" not in name1 and "\\" not in name1 and ".." not in name1

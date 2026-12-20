@@ -12,7 +12,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from thinkiplex.utils.paths import resolve_within, sanitize_filename, sanitize_path_component
+from thinkiplex.utils.paths import (
+    apply_media_permissions,
+    build_plex_episode_filename,
+    resolve_within,
+    sanitize_path_component,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -154,9 +159,13 @@ def process_video_lesson(
     # Get the original file extension
     video_ext = os.path.splitext(video_file)[1]
 
-    # Create sanitized, contained Plex-formatted filename
-    plex_filename = sanitize_filename(
-        f"{show_name} - s{season}e{episode_num} - {lesson_title}{video_ext}"
+    # Create sanitized, contained Plex-formatted filename preserving episode identity
+    plex_filename = build_plex_episode_filename(
+        show_name=show_name,
+        season=season,
+        episode=episode_num,
+        title=lesson_title,
+        extension=video_ext,
     )
     plex_file = resolve_within(season_dir, plex_filename)
 
@@ -208,9 +217,13 @@ def process_document_lesson(
         logger.warning(f"Document file not found for lesson: {lesson_title}")
         return False
 
-    # Create sanitized, contained Plex-formatted filename
-    plex_filename = sanitize_filename(
-        f"{show_name} - s{season}e{episode_num} - {lesson_title}{document_file.suffix}"
+    # Create sanitized, contained Plex-formatted filename preserving episode identity
+    plex_filename = build_plex_episode_filename(
+        show_name=show_name,
+        season=season,
+        episode=episode_num,
+        title=lesson_title,
+        extension=document_file.suffix,
     )
     plex_file = resolve_within(season_dir, plex_filename)
 
@@ -241,9 +254,13 @@ def process_presentation_lesson(
         logger.warning(f"Presentation file not found for lesson: {lesson_title}")
         return False
 
-    # Create sanitized, contained Plex-formatted filename
-    plex_filename = sanitize_filename(
-        f"{show_name} - s{season}e{episode_num} - {lesson_title}{presentation_file.suffix}"
+    # Create sanitized, contained Plex-formatted filename preserving episode identity
+    plex_filename = build_plex_episode_filename(
+        show_name=show_name,
+        season=season,
+        episode=episode_num,
+        title=lesson_title,
+        extension=presentation_file.suffix,
     )
     plex_file = resolve_within(season_dir, plex_filename)
 
@@ -255,8 +272,12 @@ def process_presentation_lesson(
     audio_file = find_audio_file(source_dir, lesson_id)
     if audio_file and audio_dir:
         safe_format = sanitize_path_component(audio_format, fallback="mp3")
-        audio_filename = sanitize_filename(
-            f"{show_name} - s{season}e{episode_num} - {lesson_title}.{safe_format}"
+        audio_filename = build_plex_episode_filename(
+            show_name=show_name,
+            season=season,
+            episode=episode_num,
+            title=lesson_title,
+            extension=f".{safe_format}",
         )
         output_audio_file = resolve_within(audio_dir, audio_filename)
 
@@ -426,6 +447,9 @@ def add_video_metadata(
     try:
         # Run the FFmpeg command
         subprocess.run(cmd, check=True, capture_output=True)
+
+        # Restore original file permissions before atomic swap
+        apply_media_permissions(temp_file, video_file)
 
         # Replace the original file with the temporary file atomically
         os.replace(temp_file, video_file)

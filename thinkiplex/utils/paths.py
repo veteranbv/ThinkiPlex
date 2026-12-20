@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
-from typing import Union
+from typing import Optional, Union
 from urllib.parse import unquote, urlsplit
 
 WINDOWS_RESERVED_NAMES = frozenset(
@@ -121,6 +122,109 @@ def sanitize_path_component(
 ) -> str:
     """Return a safe single directory or file path component."""
     return sanitize_filename(segment, max_bytes=max_bytes, fallback=fallback)
+
+
+def build_plex_episode_filename(
+    show_name: str,
+    season: str,
+    episode: str,
+    title: str,
+    extension: str,
+    *,
+    max_bytes: int = 255,
+) -> str:
+    """Build a sanitized Plex episode filename that preserves season/episode identity.
+
+    Reserves byte budget for ``s<season>e<episode>`` and the file extension
+    before allocating remaining bytes to the show name and episode title so
+    long show names can never truncate away episode identifiers and cause
+    different episodes to collide on the same filename.
+    """
+    if max_bytes < 16:
+        raise ValueError("max_bytes must be at least 16 for Plex episode filenames")
+
+    safe_season = sanitize_path_component(str(season), max_bytes=16, fallback="01")
+    safe_episode = sanitize_path_component(str(episode), max_bytes=16, fallback="01")
+    marker = f"s{safe_season}e{safe_episode}"
+
+    raw_ext = str(extension).strip()
+    if raw_ext:
+        ext_body = sanitize_path_component(raw_ext.lstrip("."), max_bytes=15, fallback="bin")
+        safe_ext = f".{ext_body}"
+    else:
+        safe_ext = ""
+
+    marker_ext = f"{marker}{safe_ext}"
+    marker_ext_bytes = len(marker_ext.encode("utf-8"))
+    if marker_ext_bytes > max_bytes:
+        return sanitize_filename(marker_ext, max_bytes=max_bytes)
+
+    remaining = max_bytes - marker_ext_bytes
+
+    safe_show = sanitize_path_component(str(show_name), max_bytes=max_bytes, fallback="Show")
+    safe_title = sanitize_path_component(str(title), max_bytes=max_bytes, fallback="")
+
+    # Budget layout: "<show> - sXXeYY - <title><ext>" when both fit,
+    # falling back to "<show> - sXXeYY<ext>" or "sXXeYY<ext>" under tiny caps.
+    if remaining >= 7:
+        # Reserve space for both " - " separators (6 bytes) when title is non-empty
+        if safe_title and remaining >= 8:
+            text_budget = remaining - 6
+            show_bytes = len(safe_show.encode("utf-8"))
+            title_bytes = len(safe_title.encode("utf-8"))
+            if show_bytes + title_bytes <= text_budget:
+                show_budget = show_bytes
+                title_budget = title_bytes
+            else:
+                # Guarantee both show and title receive a bounded share without starving marker
+                half = text_budget // 2
+                if show_bytes <= half:
+                    show_budget = show_bytes
+                    title_budget = text_budget - show_budget
+                elif title_bytes <= half:
+                    title_budget = title_bytes
+                    show_budget = text_budget - title_budget
+                else:
+                    show_budget = half
+                    title_budget = text_budget - half
+
+            trimmed_show = sanitize_path_component(safe_show, max_bytes=max(show_budget, 1), fallback="S")
+            trimmed_title = sanitize_path_component(safe_title, max_bytes=max(title_budget, 1), fallback="E")
+            candidate = f"{trimmed_show} - {marker} - {trimmed_title}{safe_ext}"
+            if len(candidate.encode("utf-8")) <= max_bytes:
+                return sanitize_filename(candidate, max_bytes=max_bytes)
+
+        show_budget = remaining - 3
+        trimmed_show = sanitize_path_component(safe_show, max_bytes=max(show_budget, 1), fallback="S")
+        candidate = f"{trimmed_show} - {marker}{safe_ext}"
+        if len(candidate.encode("utf-8")) <= max_bytes:
+            return sanitize_filename(candidate, max_bytes=max_bytes)
+
+    return sanitize_filename(marker_ext, max_bytes=max_bytes)
+
+
+def apply_media_permissions(
+    staged_path: Path,
+    target_path: Path,
+    source_path: Optional[Path] = None,
+    *,
+    default_mode: int = 0o644,
+) -> None:
+    """Restore readable media permissions on a mkstemp staged file before os.replace.
+
+    Preserves the existing target file's permissions when refreshing in place;
+    otherwise inherits non-executable permission bits from source_path (or
+    default_mode when unavailable) so media servers running under another user
+    can read newly published files.
+    """
+    mode = default_mode
+    if target_path.exists():
+        mode = stat.S_IMODE(target_path.stat().st_mode)
+    elif source_path is not None and source_path.exists():
+        inherited = stat.S_IMODE(source_path.stat().st_mode) & 0o666
+        if inherited:
+            mode = inherited
+    os.chmod(staged_path, mode)
 
 
 def _has_control_or_whitespace(value: str) -> bool:
