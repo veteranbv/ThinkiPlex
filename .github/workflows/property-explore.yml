@@ -1,0 +1,62 @@
+name: Property Explore
+
+on:
+  schedule:
+    - cron: '23 7 * * 0'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Optional integer Hypothesis seed to replay a previous run'
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: property-explore-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  explore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned CI tools
+        run: python -m pip install --require-hashes --no-deps -r .github/ci-requirements.txt
+
+      - name: Run Hypothesis property exploration
+        env:
+          PYTHONPATH: .
+          HYPOTHESIS_PROFILE: explore
+          INPUT_SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_SEED}" ]; then
+            if ! [[ "${INPUT_SEED}" =~ ^[0-9]+$ ]]; then
+              echo "::error::seed input must be a non-negative integer"
+              exit 1
+            fi
+            seed="${INPUT_SEED}"
+          else
+            seed="$(date -u +%Y%m%d)"
+          fi
+          echo "Hypothesis explore seed: ${seed}"
+
+          prop_count=$(pytest --collect-only -q -m property tests | grep -c "::test_" || true)
+          echo "Collected property tests: ${prop_count}"
+          if [ "${prop_count}" -le 0 ]; then
+            echo "::error::Expected at least 1 collected property test, got ${prop_count}."
+            exit 1
+          fi
+
+          pytest -v -m property --hypothesis-seed="${seed}" tests

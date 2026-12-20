@@ -8,8 +8,11 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from thinkiplex.utils.paths import resolve_within, sanitize_filename, sanitize_path_component
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +48,10 @@ def organize_course(
     # Create the Plex directory if it doesn't exist
     os.makedirs(plex_dir, exist_ok=True)
 
-    # Create the season directory
-    season_dir = plex_dir / "home-video" / show_name / f"Season {season}"
+    # Create the season directory with sanitized, contained components
+    safe_show = sanitize_path_component(show_name, fallback="show")
+    safe_season = sanitize_path_component(season, fallback="01")
+    season_dir = resolve_within(plex_dir, "home-video", safe_show, f"Season {safe_season}")
     os.makedirs(season_dir, exist_ok=True)
 
     # Audio directory is now handled by the extract_course_audio function
@@ -83,7 +88,7 @@ def organize_course(
 
             # Handle different lesson types
             if lesson_type == "video":
-                process_video_lesson(
+                if process_video_lesson(
                     source_dir=source_dir,
                     season_dir=season_dir,
                     audio_dir=audio_dir if extract_audio else None,
@@ -93,20 +98,20 @@ def organize_course(
                     episode_num=episode_num_str,
                     audio_quality=audio_quality,
                     audio_format=audio_format,
-                )
-                episodes_processed += 1
+                ):
+                    episodes_processed += 1
             elif lesson_type == "pdf" or lesson_type == "document":
-                process_document_lesson(
+                if process_document_lesson(
                     source_dir=source_dir,
                     season_dir=season_dir,
                     lesson=lesson,
                     show_name=show_name,
                     season=season,
                     episode_num=episode_num_str,
-                )
-                episodes_processed += 1
+                ):
+                    episodes_processed += 1
             elif lesson_type == "presentation":
-                process_presentation_lesson(
+                if process_presentation_lesson(
                     source_dir=source_dir,
                     season_dir=season_dir,
                     audio_dir=audio_dir if extract_audio else None,
@@ -116,8 +121,8 @@ def organize_course(
                     episode_num=episode_num_str,
                     audio_quality=audio_quality,
                     audio_format=audio_format,
-                )
-                episodes_processed += 1
+                ):
+                    episodes_processed += 1
             else:
                 logger.warning(f"Unsupported lesson type: {lesson_type}")
 
@@ -135,23 +140,25 @@ def process_video_lesson(
     episode_num: str,
     audio_quality: int = 0,
     audio_format: str = "mp3",
-) -> None:
+) -> bool:
     """Process a video lesson."""
-    lesson_title = lesson.get("title", f"Episode {episode_num}")
-    lesson_id = lesson.get("id", "")
+    lesson_title = str(lesson.get("title", f"Episode {episode_num}"))
+    lesson_id = str(lesson.get("id", ""))
 
     # Find the video file
     video_file = find_video_file(source_dir, lesson_id)
     if not video_file:
         logger.warning(f"Video file not found for lesson: {lesson_title}")
-        return
+        return False
 
     # Get the original file extension
     video_ext = os.path.splitext(video_file)[1]
 
-    # Create the Plex-formatted filename
-    plex_filename = f"{show_name} - s{season}e{episode_num} - {lesson_title}{video_ext}"
-    plex_file = season_dir / plex_filename
+    # Create sanitized, contained Plex-formatted filename
+    plex_filename = sanitize_filename(
+        f"{show_name} - s{season}e{episode_num} - {lesson_title}{video_ext}"
+    )
+    plex_file = resolve_within(season_dir, plex_filename)
 
     # Copy the video file to the Plex directory
     logger.info(f"Copying video file to: {plex_file}")
@@ -180,6 +187,7 @@ def process_video_lesson(
             audio_quality=audio_quality,
             audio_format=audio_format,
         )
+    return True
 
 
 def process_document_lesson(
@@ -189,24 +197,27 @@ def process_document_lesson(
     show_name: str,
     season: str,
     episode_num: str,
-) -> None:
+) -> bool:
     """Process a document lesson."""
-    lesson_title = lesson.get("title", f"Episode {episode_num}")
-    lesson_id = lesson.get("id", "")
+    lesson_title = str(lesson.get("title", f"Episode {episode_num}"))
+    lesson_id = str(lesson.get("id", ""))
 
     # Find the document file
     document_file = find_document_file(source_dir, lesson_id)
     if not document_file:
         logger.warning(f"Document file not found for lesson: {lesson_title}")
-        return
+        return False
 
-    # Create the Plex-formatted filename
-    plex_filename = f"{show_name} - s{season}e{episode_num} - {lesson_title}{document_file.suffix}"
-    plex_file = season_dir / plex_filename
+    # Create sanitized, contained Plex-formatted filename
+    plex_filename = sanitize_filename(
+        f"{show_name} - s{season}e{episode_num} - {lesson_title}{document_file.suffix}"
+    )
+    plex_file = resolve_within(season_dir, plex_filename)
 
     # Copy the document file to the Plex directory
     logger.info(f"Copying document file to: {plex_file}")
     shutil.copy2(document_file, plex_file)
+    return True
 
 
 def process_presentation_lesson(
@@ -219,22 +230,22 @@ def process_presentation_lesson(
     episode_num: str,
     audio_quality: int = 0,
     audio_format: str = "mp3",
-) -> None:
+) -> bool:
     """Process a presentation lesson."""
-    lesson_title = lesson.get("title", f"Episode {episode_num}")
-    lesson_id = lesson.get("id", "")
+    lesson_title = str(lesson.get("title", f"Episode {episode_num}"))
+    lesson_id = str(lesson.get("id", ""))
 
     # Find the presentation file
     presentation_file = find_presentation_file(source_dir, lesson_id)
     if not presentation_file:
         logger.warning(f"Presentation file not found for lesson: {lesson_title}")
-        return
+        return False
 
-    # Create the Plex-formatted filename
-    plex_filename = (
+    # Create sanitized, contained Plex-formatted filename
+    plex_filename = sanitize_filename(
         f"{show_name} - s{season}e{episode_num} - {lesson_title}{presentation_file.suffix}"
     )
-    plex_file = season_dir / plex_filename
+    plex_file = resolve_within(season_dir, plex_filename)
 
     # Copy the presentation file to the Plex directory
     logger.info(f"Copying presentation file to: {plex_file}")
@@ -243,9 +254,11 @@ def process_presentation_lesson(
     # Find the audio file if available
     audio_file = find_audio_file(source_dir, lesson_id)
     if audio_file and audio_dir:
-        # Create the audio filename
-        audio_filename = f"{show_name} - s{season}e{episode_num} - {lesson_title}.{audio_format}"
-        output_audio_file = audio_dir / audio_filename
+        safe_format = sanitize_path_component(audio_format, fallback="mp3")
+        audio_filename = sanitize_filename(
+            f"{show_name} - s{season}e{episode_num} - {lesson_title}.{safe_format}"
+        )
+        output_audio_file = resolve_within(audio_dir, audio_filename)
 
         # Convert the audio file
         convert_audio_file(
@@ -259,16 +272,27 @@ def process_presentation_lesson(
             audio_quality=audio_quality,
             audio_format=audio_format,
         )
+    return True
+
+
+def _resolve_lesson_dir(source_dir: Path, lesson_id: str) -> Optional[Path]:
+    """Resolve a lesson directory safely within source_dir."""
+    if not lesson_id:
+        return None
+    try:
+        lesson_dir = resolve_within(source_dir, str(lesson_id))
+    except ValueError:
+        logger.warning(f"Ignoring unsafe lesson_id: {lesson_id!r}")
+        return None
+    return lesson_dir if lesson_dir.exists() else None
 
 
 def find_video_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
     """Find the video file for a lesson."""
-    # Define common video extensions
     video_extensions = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
 
-    # Look for video files in the lesson directory
-    lesson_dir = source_dir / lesson_id
-    if not lesson_dir.exists():
+    lesson_dir = _resolve_lesson_dir(source_dir, lesson_id)
+    if lesson_dir is None:
         return None
 
     # Search for video files using each extension
@@ -297,9 +321,8 @@ def find_video_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
 
 def find_document_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
     """Find the document file for a lesson."""
-    # Look for document files in the lesson directory
-    lesson_dir = source_dir / lesson_id
-    if not lesson_dir.exists():
+    lesson_dir = _resolve_lesson_dir(source_dir, lesson_id)
+    if lesson_dir is None:
         return None
 
     # Look for PDF files
@@ -317,9 +340,8 @@ def find_document_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
 
 def find_presentation_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
     """Find the presentation file for a lesson."""
-    # Look for presentation files in the lesson directory
-    lesson_dir = source_dir / lesson_id
-    if not lesson_dir.exists():
+    lesson_dir = _resolve_lesson_dir(source_dir, lesson_id)
+    if lesson_dir is None:
         return None
 
     # Look for PPT files
@@ -337,9 +359,8 @@ def find_presentation_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
 
 def find_audio_file(source_dir: Path, lesson_id: str) -> Optional[Path]:
     """Find the audio file for a lesson."""
-    # Look for audio files in the lesson directory
-    lesson_dir = source_dir / lesson_id
-    if not lesson_dir.exists():
+    lesson_dir = _resolve_lesson_dir(source_dir, lesson_id)
+    if lesson_dir is None:
         return None
 
     # Look for MP3 files
@@ -370,12 +391,19 @@ def add_video_metadata(
     """Add metadata to a video file using FFmpeg."""
     logger.info(f"Adding metadata to video file: {video_file}")
 
-    # Create a temporary file
-    temp_file = video_file.parent / f"temp_{video_file.name}"
+    # Create a unique sibling temporary file preserving suffix
+    fd, temp_name = tempfile.mkstemp(
+        dir=str(video_file.parent),
+        prefix=".thinkiplex.tmp-",
+        suffix=video_file.suffix,
+    )
+    os.close(fd)
+    temp_file = Path(temp_name)
 
     # Build the FFmpeg command
     cmd = [
         "ffmpeg",
+        "-y",
         "-i",
         str(video_file),
         "-metadata",
@@ -399,14 +427,18 @@ def add_video_metadata(
         # Run the FFmpeg command
         subprocess.run(cmd, check=True, capture_output=True)
 
-        # Replace the original file with the temporary file
+        # Replace the original file with the temporary file atomically
         os.replace(temp_file, video_file)
 
         logger.info("Metadata added successfully")
     except subprocess.CalledProcessError as e:
         logger.error(f"Error adding metadata: {e}")
+    finally:
         if temp_file.exists():
-            os.remove(temp_file)
+            try:
+                os.remove(temp_file)
+            except OSError:
+                pass
 
 
 def extract_audio_from_video(

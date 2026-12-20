@@ -7,15 +7,15 @@ This module provides functionality for extracting audio from video files.
 import logging
 import os
 import re
-import shutil
 import subprocess
-import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from thinkiplex.downloader.php_wrapper import PHPDownloader
 from thinkiplex.utils import Config
+from thinkiplex.utils.paths import resolve_within, sanitize_filename, sanitize_path_component
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +85,18 @@ def find_video_file(directory: Path) -> Optional[Path]:
     for root, _, files in os.walk(directory):
         # Check if this directory matches any priority patterns
         if any(pattern in root.lower() for pattern in priority_patterns):
-            for file in files:
+            for file in sorted(files):
+                if file.startswith(".") or ".temp_" in file:
+                    continue
                 file_ext = os.path.splitext(file)[1].lower()
                 if file_ext in video_extensions:
                     return Path(root) / file
 
     # If not found in priority directories, search the entire directory
     for root, _, files in os.walk(directory):
-        for file in files:
+        for file in sorted(files):
+            if file.startswith(".") or ".temp_" in file:
+                continue
             file_ext = os.path.splitext(file)[1].lower()
             if file_ext in video_extensions:
                 return Path(root) / file
@@ -126,36 +130,58 @@ def extract_audio_to_original_directory(
     os.makedirs(audio_dir, exist_ok=True)
 
     # Create output filename with the same name as the video file
-    output_filename = f"{video_file.stem}.{audio_format}"
-    output_file = audio_dir / output_filename
+    safe_format = sanitize_path_component(audio_format, fallback="mp3")
+    output_filename = sanitize_filename(f"{video_file.stem}.{safe_format}")
+    output_file = resolve_within(audio_dir, output_filename)
 
-    # Skip if the audio file already exists
-    if output_file.exists():
+    # Skip if a non-empty audio file already exists
+    if output_file.exists() and output_file.stat().st_size > 0:
         logger.info(f"Audio file already exists: {output_file}")
         return output_file
 
-    # Build ffmpeg command
+    fd, staged_name = tempfile.mkstemp(
+        dir=audio_dir,
+        prefix=".thinkiplex.tmp-",
+        suffix=f".{safe_format}",
+    )
+    os.close(fd)
+    staged_output = Path(staged_name)
+
+    # Build ffmpeg command writing to staged sibling file
     ffmpeg_cmd = [
         "ffmpeg",
+        "-y",
         "-i",
         str(video_file),
         "-vn",  # No video
         "-q:a",
         str(audio_quality),  # Audio quality
-        "-y",  # Overwrite output file
-        str(output_file),
+        str(staged_output),
     ]
 
-    # Run ffmpeg
+    # Run ffmpeg and atomically commit on non-empty output
     try:
         logger.info(f"Extracting audio from {video_file} to {output_file}")
         subprocess.run(ffmpeg_cmd, check=True, capture_output=True)
+        if not staged_output.is_file() or staged_output.stat().st_size == 0:
+            raise RuntimeError(f"ffmpeg produced empty audio output for {video_file}")
+        os.replace(staged_output, output_file)
         logger.info(f"Audio extraction complete: {output_file}")
         return output_file
     except subprocess.CalledProcessError as e:
         logger.error(f"Error extracting audio: {e}")
-        logger.error(f"ffmpeg stderr: {e.stderr.decode()}")
+        if e.stderr:
+            logger.error(f"ffmpeg stderr: {e.stderr.decode(errors='replace')}")
         return None
+    except Exception as e:
+        logger.error(f"Error extracting audio: {e}")
+        return None
+    finally:
+        if staged_output.exists():
+            try:
+                staged_output.unlink()
+            except OSError:
+                pass
 
 
 def extract_audio(
@@ -249,12 +275,15 @@ def extract_audio(
 
         logger.info(f"Processing {title}")
 
-        # Create output filename with the same format as the video files
-        output_filename = f"{show_name} - s{season}e{ep_num} - {title}.{audio_format}"
-        output_file = output_dir / output_filename
+        # Create sanitized output filename within output_dir
+        safe_format = sanitize_path_component(audio_format, fallback="mp3")
+        output_filename = sanitize_filename(
+            f"{show_name} - s{season}e{ep_num} - {title}.{safe_format}"
+        )
+        output_file = resolve_within(output_dir, output_filename)
 
-        # Skip if file already exists
-        if output_file.exists():
+        # Skip if a non-empty file already exists
+        if output_file.exists() and output_file.stat().st_size > 0:
             logger.info(f"Skipping {title} (already exists)")
             processed_files.append(str(output_file))
             continue
@@ -325,19 +354,28 @@ def extract_audio(
             for key, value in metadata.items():
                 metadata_args.extend(["-metadata", f"{key}={value}"])
 
-        # Build ffmpeg command
+        # Stage ffmpeg output to a unique sibling temp file before atomic swap
+        fd, staged_name = tempfile.mkstemp(
+            dir=output_dir,
+            prefix=".thinkiplex.tmp-",
+            suffix=f".{safe_format}",
+        )
+        os.close(fd)
+        staged_output = Path(staged_name)
+
         ffmpeg_cmd = [
             "ffmpeg",
+            "-y",
             "-i",
             str(video_file),
             "-vn",  # Disable video
             "-q:a",
             str(audio_quality),  # Audio quality (0-9, where 0 is best)
             *metadata_args,
-            str(output_file),
+            str(staged_output),
         ]
 
-        # Run ffmpeg
+        # Run ffmpeg and atomically commit only verified output
         try:
             subprocess.run(
                 ffmpeg_cmd,
@@ -345,11 +383,23 @@ def extract_audio(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+            if not staged_output.is_file() or staged_output.stat().st_size == 0:
+                raise RuntimeError(f"ffmpeg produced empty audio output for {title}")
+            os.replace(staged_output, output_file)
             logger.info(f"Processed {title}")
             processed_files.append(str(output_file))
         except subprocess.CalledProcessError as e:
             logger.error(f"Error processing {title}: {e}")
-            logger.error(f"ffmpeg stderr: {e.stderr.decode()}")
+            if e.stderr:
+                logger.error(f"ffmpeg stderr: {e.stderr.decode(errors='replace')}")
+        except Exception as e:
+            logger.error(f"Error processing {title}: {e}")
+        finally:
+            if staged_output.exists():
+                try:
+                    staged_output.unlink()
+                except OSError:
+                    pass
 
     return processed_files
 
@@ -441,114 +491,45 @@ def extract_course_audio(
     else:
         formatted_show_name = show_name
 
-    # Create paths
-    course_dir = base_dir / "data" / "courses" / course_name / "downloads"
+    # Create sanitized contained paths
+    safe_course_name = sanitize_path_component(course_name, fallback="course")
+    safe_show_name = sanitize_path_component(formatted_show_name, fallback=safe_course_name)
+    safe_season = sanitize_path_component(season, fallback="01")
+    course_root = resolve_within(base_dir / "data" / "courses", safe_course_name)
+    course_dir = course_root / "downloads"
 
-    # Use the Plex directory structure
-    output_dir = (
-        base_dir
-        / "data"
-        / "courses"
-        / course_name
-        / "plex"
-        / "audiobooks"
-        / formatted_show_name
-        / f"Season {season}"
+    output_dir = resolve_within(
+        course_root / "plex" / "audiobooks",
+        safe_show_name,
+        f"Season {safe_season}",
+    )
+    video_output_dir = resolve_within(
+        course_root / "plex" / "home-video",
+        safe_show_name,
+        f"Season {safe_season}",
     )
 
-    # Create output directory
     os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(video_output_dir, exist_ok=True)
 
-    # Check if audio files already exist in the output directory
-    existing_audio_files = list(output_dir.glob(f"*.{audio_format}"))
-    if existing_audio_files:
-        # Count how many audio files we expect based on video directories
-        video_dir_count = 0
-        for item in os.listdir(course_dir):
-            if not item[0].isdigit():
-                continue
-            dir_path = course_dir / item
-            if not dir_path.is_dir():
-                continue
-            video_file = find_video_file(dir_path)
-            if video_file:
-                video_dir_count += 1
-
-        # If we have the same number of audio files as video directories, we can skip
-        if len(existing_audio_files) >= video_dir_count:
-            logger.info(f"Audio files already exist in {output_dir}. Skipping audio extraction.")
-
-            # Still process videos to ensure they're in the right place
-            video_output_dir = (
-                base_dir
-                / "data"
-                / "courses"
-                / course_name
-                / "plex"
-                / "home-video"
-                / formatted_show_name
-                / f"Season {season}"
-            )
-
-            os.makedirs(video_output_dir, exist_ok=True)
-
-            # Check if video files already exist
-            existing_video_files = []
-            video_extensions = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
-            for ext in video_extensions:
-                existing_video_files.extend(list(video_output_dir.glob(f"*{ext}")))
-
-            if len(existing_video_files) >= video_dir_count:
-                logger.info(
-                    f"Video files already exist in {video_output_dir}. Skipping video processing."
-                )
-                return True
-
-            # Process videos for Plex
-            process_videos_for_plex(
-                course_dir=course_dir,
-                output_dir=video_output_dir,
-                show_name=formatted_show_name,
-                season=season,
-                chapter_titles=episode_titles,
-                session_types=session_types,
-            )
-
-            return True
-
-    # Extract audio
+    # Extract audio and sync videos using per-file freshness checks
     try:
         extract_audio(
             course_dir=course_dir,
             output_dir=output_dir,
-            show_name=formatted_show_name,
-            season=season,
+            show_name=safe_show_name,
+            season=safe_season,
             audio_quality=audio_quality,
             audio_format=audio_format,
-            chapter_titles=episode_titles,  # Pass episode titles instead of chapter titles
+            chapter_titles=episode_titles,
             session_types=session_types,
         )
 
-        # Also process videos for Plex
-        video_output_dir = (
-            base_dir
-            / "data"
-            / "courses"
-            / course_name
-            / "plex"
-            / "home-video"
-            / formatted_show_name
-            / f"Season {season}"
-        )
-
-        os.makedirs(video_output_dir, exist_ok=True)
-
-        # Copy video files to the Plex directory
         process_videos_for_plex(
             course_dir=course_dir,
             output_dir=video_output_dir,
-            show_name=formatted_show_name,
-            season=season,
+            show_name=safe_show_name,
+            season=safe_season,
             chapter_titles=episode_titles,
             session_types=session_types,
         )
@@ -619,19 +600,8 @@ def process_videos_for_plex(
         if video_file:
             video_dirs.append((dir_num, dir_name, video_file))
 
-    # Define common video extensions for existing file check
-    video_extensions = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
-
-    # Check if we already have the expected number of video files
-    existing_video_files = []
-    for ext in video_extensions:
-        existing_video_files.extend(list(output_dir.glob(f"*{ext}")))
-
-    if len(existing_video_files) >= len(video_dirs):
-        logger.info(f"All video files already exist in {output_dir}. Skipping video processing.")
-        return [str(f) for f in existing_video_files]
-
-    # Process each directory with video files, assigning sequential episode numbers starting from 01
+    # Evaluate each episode individually (never skip the whole directory by file count,
+    # which masked updated source files and counted stray temp/corrupt files).
     for i, (_, dir_name, video_file) in enumerate(video_dirs):
         # Assign sequential episode number starting from 1
         ep_num = f"{i + 1:02d}"  # Format as two digits with leading zero
@@ -645,10 +615,12 @@ def process_videos_for_plex(
 
         logger.info(f"Processing video {title}")
 
-        # Get original file extension and use it for the output
+        # Get original file extension and sanitize the Plex target filename
         video_ext = os.path.splitext(video_file)[1]
-        output_filename = f"{show_name} - s{season}e{ep_num} - {title}{video_ext}"
-        output_file = output_dir / output_filename
+        output_filename = sanitize_filename(
+            f"{show_name} - s{season}e{ep_num} - {title}{video_ext}"
+        )
+        output_file = resolve_within(output_dir, output_filename)
 
         # Generate a description based on the title and directory name
         description = f"Episode {ep_num} of the {show_name} course."
@@ -692,18 +664,18 @@ def process_videos_for_plex(
 
                 break
 
-        # Check if file already exists
+        # Check if an up-to-date non-empty output file already exists
         skip_processing = False
         if output_file.exists():
-            # Compare file modification times instead of sizes
             source_mtime = os.path.getmtime(video_file)
             target_mtime = os.path.getmtime(output_file)
             source_size = os.path.getsize(video_file)
             target_size = os.path.getsize(output_file)
 
-            # If target file is newer than source and sizes are close, skip
+            # Skip only when target is non-empty, newer than source, and within 10% size delta
             if (
-                target_mtime > source_mtime
+                target_size > 0
+                and target_mtime > source_mtime
                 and abs(target_size - source_size) / max(source_size, 1) < 0.10
             ):
                 logger.info(f"Skipping video {title} (already exists and is up to date)")
@@ -715,20 +687,23 @@ def process_videos_for_plex(
         if skip_processing:
             continue
 
-        # Use a unique temporary filename to avoid conflicts
-        temp_file = output_file.with_suffix(f".temp_{int(time.time())}{video_ext}")
-        try:
-            logger.info(f"Copying {video_file} to temporary file")
-            shutil.copy2(video_file, temp_file)
+        # Write ffmpeg output to a unique hidden sibling temp file, then atomically swap
+        fd, staged_name = tempfile.mkstemp(
+            dir=output_dir,
+            prefix=".thinkiplex.tmp-",
+            suffix=video_ext,
+        )
+        os.close(fd)
+        staged_output = Path(staged_name)
 
-            # Now add metadata using ffmpeg
+        try:
             logger.info(f"Adding metadata to {title}")
 
-            # Build ffmpeg command for adding metadata
             ffmpeg_cmd = [
                 "ffmpeg",
+                "-y",
                 "-i",
-                str(temp_file),
+                str(video_file),
                 "-metadata",
                 f"title={title}",
                 "-metadata",
@@ -743,10 +718,9 @@ def process_videos_for_plex(
                 f"description={description}",
                 "-codec",
                 "copy",  # Copy without re-encoding
-                str(output_file),
+                str(staged_output),
             ]
 
-            # Run ffmpeg
             subprocess.run(
                 ffmpeg_cmd,
                 check=True,
@@ -754,17 +728,21 @@ def process_videos_for_plex(
                 stderr=subprocess.PIPE,
             )
 
-            # Remove the temporary file
-            if os.path.exists(temp_file):
-                os.remove(temp_file)
+            if not staged_output.is_file() or staged_output.stat().st_size == 0:
+                raise RuntimeError(f"ffmpeg produced empty video output for {title}")
+
+            os.replace(staged_output, output_file)
 
             logger.info(f"Processed video {title} with metadata")
             processed_files.append(str(output_file))
         except Exception as e:
             logger.error(f"Failed to process video: {e}")
-            # Clean up temporary file if it exists
-            if os.path.exists(temp_file):
-                os.remove(temp_file)
+        finally:
+            if staged_output.exists():
+                try:
+                    staged_output.unlink()
+                except OSError:
+                    pass
 
     logger.info(f"Video processing complete. {len(processed_files)} files processed.")
     return processed_files

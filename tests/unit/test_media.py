@@ -60,8 +60,8 @@ def test_add_video_metadata_success(mock_run, media_processor, temp_dir, setup_t
     video_path = setup_test_file
     metadata = {"title": "Test Video", "show": "Test Show"}
     
-    # Patch move so the test file is not renamed.
-    with patch("shutil.move"):
+    # Patch os.replace so the test file is not overwritten when ffmpeg is mocked.
+    with patch("os.replace"):
         result = media_processor.add_video_metadata(str(video_path), metadata)
     
     assert result is True

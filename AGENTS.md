@@ -6,16 +6,18 @@ transcribe and summarize them. See README.md and DEVELOPMENT.md.
 Never commit `config/thinkiplex.yaml`, cookies, client dates, API keys or
 downloaded course media.
 
-CI runs lint only. The unit tests fail on `main` today (the config fixture
-writes a str to a binary temp file, and the parallel tests submit local
-functions that cannot be pickled); fix them before adding pytest to CI. Ruff
-ignores one rule as a baseline in `pyproject.toml`; remove each one once
-its findings are fixed.
+CI runs ruff lint, unit tests, deterministic Hypothesis property tests
+(`HYPOTHESIS_PROFILE=ci`), and TLA+ drift/TLC verification (`formal/tla/`).
+Ruff ignores one rule (`E501`) as a baseline in `pyproject.toml`; remove it
+once its findings are fixed.
 
 Run before pushing:
 
 ```bash
 ruff check .
+HYPOTHESIS_PROFILE=ci pytest -q tests
+python3 formal/tla/check_spec_drift.py --repo . --strict --pr-base origin/main --format text
+python3 formal/tla/run_tlc.py --workers 1 --coverage 1 --fail-on-dead-actions
 ```
 
 ## Pull requests and review

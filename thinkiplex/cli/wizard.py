@@ -7,7 +7,6 @@ configuration file that replaces the multiple config files in the old structure.
 """
 
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +15,9 @@ import inquirer
 import yaml
 from inquirer import errors
 
+from thinkiplex.utils.config import _atomic_write_yaml
 from thinkiplex.utils.dotenv_writer import write_php_env_file
+from thinkiplex.utils.paths import extract_course_slug, is_valid_thinkific_course_url
 
 
 # Ensure the required directories exist
@@ -56,7 +57,7 @@ def validate_course_link(answers, current):
     if not current:
         return True  # Allow empty for now
 
-    if not re.match(r"^https?://.*\.thinkific\.com/courses/take/.*$", current):
+    if not is_valid_thinkific_course_url(current):
         raise errors.ValidationError(
             "",
             reason="Please enter a valid Thinkific course URL (e.g., https://example.thinkific.com/courses/take/course-name)",
@@ -71,10 +72,10 @@ def get_course_name_from_url(url):
     if not url:
         return ""
 
-    match = re.search(r"/courses/take/([^/]+)", url)
-    if match:
-        return match.group(1)
-    return ""
+    try:
+        return extract_course_slug(url)
+    except ValueError:
+        return ""
 
 
 # Main wizard function
@@ -344,9 +345,8 @@ def setup_wizard():
         print("Use this identifier when running commands like:")
         print(f"  thinkiplex --course {course_name}")
 
-    # Save the configuration
-    with open("config/thinkiplex.yaml", "w") as f:
-        yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    # Save the configuration atomically with 0600 permissions
+    _atomic_write_yaml(Path("config/thinkiplex.yaml"), config, mode=0o600)
 
     print("\nConfiguration saved to config/thinkiplex.yaml")
     

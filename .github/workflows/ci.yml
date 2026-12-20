@@ -4,8 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 # Cancel superseded pull request validation runs.
 concurrency:
@@ -16,10 +15,13 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    permissions:
+      contents: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
       workflows: ${{ steps.classify.outputs.workflows }}
       code: ${{ steps.classify.outputs.code }}
+      formal: ${{ steps.classify.outputs.formal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +41,7 @@ jobs:
               echo "docs_only=false"
               echo "workflows=true"
               echo "code=true"
+              echo "formal=true"
             } >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -49,15 +52,29 @@ jobs:
               echo "docs_only=false"
               echo "workflows=true"
               echo "code=true"
+              echo "formal=true"
             } >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           workflows=false
           code=false
+          formal=false
           while IFS= read -r path; do
             [ -z "${path}" ] && continue
             case "${path}" in
+              formal/tla/*)
+                formal=true
+                code=true
+                ;;
+              thinkiplex/downloader/php_wrapper.py|thinkiplex/utils/dotenv_writer.py|thinkiplex/organizer/audio.py|thinkiplex/organizer/media.py)
+                formal=true
+                code=true
+                ;;
+              .github/workflows/ci.yml)
+                workflows=true
+                formal=true
+                ;;
               tests/*)
                 code=true
                 ;;
@@ -73,7 +90,7 @@ jobs:
           done <<< "${changed}"
 
           docs_only=false
-          if [ "${workflows}" = "false" ] && [ "${code}" = "false" ]; then
+          if [ "${workflows}" = "false" ] && [ "${code}" = "false" ] && [ "${formal}" = "false" ]; then
             docs_only=true
           fi
 
@@ -81,14 +98,17 @@ jobs:
             echo "docs_only=${docs_only}"
             echo "workflows=${workflows}"
             echo "code=${code}"
+            echo "formal=${formal}"
           } >> "${GITHUB_OUTPUT}"
-          echo "Classified paths: docs_only=${docs_only} workflows=${workflows} code=${code}"
+          echo "Classified paths: docs_only=${docs_only} workflows=${workflows} code=${code} formal=${formal}"
 
   quality:
     needs: [changes]
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,6 +155,67 @@ jobs:
 
       - name: Lint Python
         if: needs.changes.outputs.code == 'true'
-        # Lint only. The unit tests fail on main (see AGENTS.md) and need
-        # fixing before CI can run them. Formatting is not enforced yet.
         run: ruff check .
+
+      - name: Run unit tests and deterministic Hypothesis property tests
+        if: needs.changes.outputs.code == 'true'
+        env:
+          PYTHONPATH: .
+          HYPOTHESIS_PROFILE: ci
+        run: |
+          set -euo pipefail
+          prop_count=$(pytest --collect-only -q -m property tests | grep -c "::test_" || true)
+          echo "Collected property tests: ${prop_count}"
+          if [ "${prop_count}" -le 0 ]; then
+            echo "::error::Expected at least 1 collected property test, got ${prop_count}."
+            exit 1
+          fi
+          pytest -q tests
+
+  tla:
+    needs: [changes]
+    if: needs.changes.outputs.formal == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check TLA+ spec drift and source anchors
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE_SHA}" ]; then
+            python3 -I formal/tla/check_spec_drift.py --repo . --strict --pr-base "${PR_BASE_SHA}" --format text
+          else
+            python3 -I formal/tla/check_spec_drift.py --repo . --strict --format text
+          fi
+
+      - name: Run TLC model checking with coverage and dead-action failure
+        env:
+          TLA2TOOLS_VERSION: '1.8.0'
+          TLA2TOOLS_SHA256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+        run: |
+          set -euo pipefail
+          jar="${RUNNER_TEMP}/tla2tools.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/tlaplus/tlaplus/releases/download/v${TLA2TOOLS_VERSION}/tla2tools.jar" \
+            --output "${jar}"
+          printf '%s  %s\n' "${TLA2TOOLS_SHA256}" "${jar}" | sha256sum --check --strict
+          python3 -I formal/tla/run_tlc.py \
+            --jar "${jar}" \
+            --expected-sha256 "${TLA2TOOLS_SHA256}" \
+            --workers 1 \
+            --coverage 1 \
+            --fail-on-dead-actions

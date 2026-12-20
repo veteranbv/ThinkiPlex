@@ -1,0 +1,148 @@
+"""Regression tests for TLA+-verified download resume, manifest, and .env lifecycle."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from thinkiplex.downloader.php_wrapper import (
+    PHPDownloader,
+    sync_tracking_file,
+)
+from thinkiplex.utils.dotenv_writer import write_php_env_file
+
+
+def _setup_downloader(tmp_path: Path) -> tuple[PHPDownloader, Path]:
+    php_dir = tmp_path / "thinkiplex" / "downloader" / "php"
+    php_dir.mkdir(parents=True, exist_ok=True)
+    php_script = php_dir / "thinkidownloader3.php"
+    php_script.write_text("<?php // stub\n", encoding="utf-8")
+    return PHPDownloader(tmp_path), php_dir
+
+
+def test_retry_preserves_partial_staging_tracking_progress(tmp_path: Path) -> None:
+    """Regression: retrying after a failed PHP run must not clobber staging tracking with stale downloads tracking."""
+    downloader, php_dir = _setup_downloader(tmp_path)
+    course_slug = "demo-course"
+    course_url = f"https://example.thinkific.com/courses/take/{course_slug}"
+
+    downloads_dir = tmp_path / "data" / "courses" / course_slug / "downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    durable_tracking = downloads_dir / ".download_tracking"
+    durable_tracking.write_text(json.dumps({"L1": {"id": 1}}), encoding="utf-8")
+
+    php_course_dir = php_dir / course_slug
+    php_course_dir.mkdir(parents=True, exist_ok=True)
+    stage_tracking = php_course_dir / ".download_tracking"
+
+    observed_before_retry: dict = {}
+    calls = {"count": 0}
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["php", "--version"]:
+            return subprocess.CompletedProcess(cmd, 0)
+        calls["count"] += 1
+        if calls["count"] == 1:
+            # Run 1: PHP downloads L2 into staging and updates stage tracking, then fails on L3
+            (php_course_dir / "lesson2.mp4").write_bytes(b"video-L2")
+            stage_tracking.write_text(
+                json.dumps({"L1": {"id": 1}, "L2": {"id": 2}}),
+                encoding="utf-8",
+            )
+            raise subprocess.CalledProcessError(1, cmd)
+        # Run 2 (retry): verify stage_tracking STILL has L2 before PHP proceeds!
+        observed_before_retry.update(json.loads(stage_tracking.read_text(encoding="utf-8")))
+        (php_course_dir / "lesson3.mp4").write_bytes(b"video-L3")
+        observed_before_retry["L3"] = {"id": 3}
+        stage_tracking.write_text(json.dumps(observed_before_retry), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch("subprocess.run", side_effect=fake_run):
+        assert downloader.download_course(course_url, client_date="d1", cookie_data="c1") is False
+        # Ephemeral .env must be cleaned up even on failure
+        assert not (php_dir / ".env").exists()
+
+        assert downloader.download_course(course_url, client_date="d1", cookie_data="c1") is True
+        assert not (php_dir / ".env").exists()
+
+    assert "L1" in observed_before_retry and "L2" in observed_before_retry
+    final_tracking = json.loads(durable_tracking.read_text(encoding="utf-8"))
+    assert set(final_tracking.keys()) == {"L1", "L2", "L3"}
+    assert (downloads_dir / "lesson2.mp4").read_bytes() == b"video-L2"
+    assert (downloads_dir / "lesson3.mp4").read_bytes() == b"video-L3"
+
+
+def test_corrupt_incoming_tracking_never_clobbers_valid_durable_manifest(tmp_path: Path) -> None:
+    """Regression: corrupt or non-object incoming .download_tracking preserves valid durable tracking."""
+    durable = tmp_path / "durable.download_tracking"
+    corrupt = tmp_path / "corrupt.download_tracking"
+    durable.write_text(json.dumps({"L1": {"id": 1}}), encoding="utf-8")
+    corrupt.write_text("{truncated-json", encoding="utf-8")
+
+    assert sync_tracking_file(corrupt, durable) is True
+    assert json.loads(durable.read_text(encoding="utf-8")) == {"L1": {"id": 1}}
+
+    # Also verify non-dict JSON (e.g. list) never clobbers durable manifest
+    corrupt.write_text("[]", encoding="utf-8")
+    assert sync_tracking_file(corrupt, durable) is True
+    assert json.loads(durable.read_text(encoding="utf-8")) == {"L1": {"id": 1}}
+
+
+def test_trailing_slash_url_cannot_delete_php_directory(tmp_path: Path) -> None:
+    """Regression: trailing slash URL extracts the real slug and never targets php_dir for rmtree."""
+    downloader, php_dir = _setup_downloader(tmp_path)
+    course_url = "https://example.thinkific.com/courses/take/demo-course/"
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["php", "--version"]:
+            return subprocess.CompletedProcess(cmd, 0)
+        stage_dir = php_dir / "demo-course"
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        (stage_dir / "clip.mp4").write_bytes(b"ok")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch("subprocess.run", side_effect=fake_run):
+        assert downloader.download_course(course_url, client_date="d", cookie_data="c") is True
+
+    assert (php_dir / "thinkidownloader3.php").exists()
+    assert (tmp_path / "data" / "courses" / "demo-course" / "downloads" / "clip.mp4").exists()
+
+
+def test_move_failure_preserves_staging_media(tmp_path: Path) -> None:
+    """Regression: copy failure during _move_downloaded_course must NOT rmtree staging media."""
+    downloader, php_dir = _setup_downloader(tmp_path)
+    stage_dir = php_dir / "demo-course"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    staged_video = stage_dir / "lesson1.mp4"
+    staged_video.write_bytes(b"precious-media")
+
+    with patch("shutil.copy2", side_effect=OSError("disk full")):
+        assert downloader._move_downloaded_course("demo-course") is False
+
+    assert staged_video.exists()
+    assert staged_video.read_bytes() == b"precious-media"
+
+
+def test_write_php_env_file_replaces_world_readable_target_atomically_0600(tmp_path: Path) -> None:
+    """Regression: pre-existing 0644 .env is atomically replaced with 0600 and cleans up temp on error."""
+    target = tmp_path / ".env"
+    target.write_text("OLD=1\n", encoding="utf-8")
+    os.chmod(target, 0o644)
+
+    write_php_env_file(target, cookie_data="secret_cookie", client_date="2026-01-01")
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob(".*.tmp-*"))
+
+    # If os.replace fails, original target stays intact and temp file is removed
+    with patch("os.replace", side_effect=OSError("atomic swap failed")):
+        with pytest.raises(OSError):
+            write_php_env_file(target, cookie_data="new_secret", client_date="2026-01-02")
+
+    assert "secret_cookie" in target.read_text(encoding="utf-8")
+    assert not list(tmp_path.glob(".*.tmp-*"))

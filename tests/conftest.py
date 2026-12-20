@@ -1,14 +1,33 @@
 """
-Fixtures for tests.
+Fixtures and Hypothesis profile configuration for tests.
 """
 
 import os
 import tempfile
 from pathlib import Path
 
+import hypothesis
 import pytest
 
 from tests.yaml_files import write_yaml
+
+hypothesis.settings.register_profile(
+    "ci",
+    derandomize=True,
+    database=None,
+    deadline=None,
+    print_blob=True,
+    max_examples=100,
+)
+hypothesis.settings.register_profile(
+    "explore",
+    derandomize=False,
+    database=None,
+    deadline=None,
+    print_blob=True,
+    max_examples=500,
+)
+hypothesis.settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 
 @pytest.fixture

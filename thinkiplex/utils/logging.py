@@ -8,6 +8,8 @@ import logging
 import os
 from typing import Optional
 
+from .redaction import SecretRedactingFilter
+
 
 def setup_logging(
     log_file: Optional[str] = None, level: int = logging.INFO
@@ -24,6 +26,9 @@ def setup_logging(
     # Create logger
     logger = logging.getLogger("thinkiplex")
     logger.setLevel(level)
+
+    if not any(isinstance(f, SecretRedactingFilter) for f in logger.filters):
+        logger.addFilter(SecretRedactingFilter())
 
     # Create formatter
     formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")

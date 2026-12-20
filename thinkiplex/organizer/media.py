@@ -7,7 +7,9 @@ This module provides functions for processing video and audio files.
 import os
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from ..utils.exceptions import FileSystemError, MediaProcessingError
@@ -96,7 +98,7 @@ class MediaProcessor:
             raise FileSystemError(f"Failed to copy {source_path} to {target_path}: {e}") from e
 
     def add_video_metadata(self, video_path: str, metadata: dict) -> bool:
-        """Add metadata to a video file.
+        """Add metadata to a video file atomically via a unique sibling temp file.
 
         Args:
             video_path: Path to the video file
@@ -108,11 +110,17 @@ class MediaProcessor:
         Raises:
             MediaProcessingError: If metadata cannot be added
         """
-        temp_path = f"{video_path}.temp"
+        target = Path(video_path)
+        fd, temp_path = tempfile.mkstemp(
+            dir=str(target.parent),
+            prefix=".thinkiplex.tmp-",
+            suffix=target.suffix,
+        )
+        os.close(fd)
 
         try:
-            # Build ffmpeg command
-            cmd = ["ffmpeg", "-v", "quiet", "-i", video_path]
+            # Build ffmpeg command writing to the sibling temp file
+            cmd = ["ffmpeg", "-v", "quiet", "-y", "-i", video_path]
 
             # Add metadata arguments
             for key, value in metadata.items():
@@ -124,16 +132,20 @@ class MediaProcessor:
             # Run ffmpeg
             subprocess.run(cmd, check=True)
 
-            # Replace original file with temp file
-            shutil.move(temp_path, video_path)
+            # Atomically replace original file with staged temp file
+            os.replace(temp_path, video_path)
 
             logger.info(f"Added metadata to {video_path}")
             return True
         except Exception as e:
             logger.error(f"Failed to add metadata to video: {e}")
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
             raise MediaProcessingError(f"Failed to add metadata to {video_path}: {e}") from e
+        finally:
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
 
     def extract_audio_from_video(self, video_path: str, audio_path: str, metadata: dict) -> bool:
         """Extract audio from a video file.

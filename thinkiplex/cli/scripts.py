@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from thinkiplex.utils.dotenv_writer import write_php_env_file
+from thinkiplex.utils.paths import extract_course_slug, resolve_within, sanitize_path_component
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +51,21 @@ def run_php_downloader(
         logger.error(f"PHP directory not found: {php_dir}")
         return False
 
-    # Create a new environment file with the provided parameters
+    # Validate arguments before writing credentials or changing directories
+    cmd = ["php", "thinkidownloader3.php"]
+    if json_file:
+        cmd.extend(["--json", str(json_file)])
+    elif course_link:
+        cmd.append(str(course_link))
+    else:
+        logger.error("No course link or JSON file specified")
+        return False
+
+    # Create a new ephemeral 0600 environment file with the provided parameters
     try:
         write_php_env_file(
             php_env_file,
-            course_link="" if json_file else course_link,
+            course_link="" if json_file else (course_link or ""),
             course_data_file=str(json_file) if json_file else "",
             client_date=client_date,
             cookie_data=cookie_data,
@@ -64,22 +75,9 @@ def run_php_downloader(
         logger.error(f"Error creating environment file: {e}")
         return False
 
-    # Change to the PHP directory
-    os.chdir(php_dir)
-
-    # Build the command
-    cmd = ["php", "thinkidownloader3.php"]
-
-    if json_file:
-        cmd.extend(["--json", str(json_file)])
-    elif course_link:
-        cmd.append(str(course_link))
-    else:
-        logger.error("No course link or JSON file specified")
-        return False
-
-    # Run the command
+    # Change to the PHP directory and run the command
     try:
+        os.chdir(php_dir)
         subprocess.run(cmd, check=True)
         logger.info("PHP downloader completed successfully")
         return True
@@ -87,8 +85,14 @@ def run_php_downloader(
         logger.error(f"Error running PHP downloader: {e}")
         return False
     finally:
-        # Change back to the base directory
+        # Always restore working directory and remove ephemeral secret .env
         os.chdir(base_dir)
+        try:
+            php_env_file.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning(f"Failed to remove temporary environment file: {e}")
 
 
 def run_php_downloader_docker(
@@ -141,12 +145,9 @@ def run_php_downloader_docker(
     # Extract course name from URL if not provided
     if not course_name and course_link:
         try:
-            # Extract the course name from the URL
-            # Format: https://domain.thinkific.com/courses/take/course-name
-            parts = course_link.split("/")
-            course_name = parts[-1]  # Get the last part of the URL
+            course_name = extract_course_slug(course_link)
             logger.info(f"Extracted course name from URL: {course_name}")
-        except Exception as e:
+        except ValueError as e:
             logger.warning(
                 f"Could not extract course name from URL: {e}. Using 'course' as default."
             )
@@ -156,8 +157,10 @@ def run_php_downloader_docker(
         logger.error("No course name provided or could be extracted from the URL.")
         return False
 
-    # Create the course data directory if it doesn't exist
-    course_data_dir = base_dir / "data" / "courses" / course_name / "downloads"
+    safe_course_name = sanitize_path_component(course_name, fallback="course")
+
+    # Create the course data directory safely within data/courses
+    course_data_dir = resolve_within(base_dir / "data" / "courses", safe_course_name, "downloads")
     os.makedirs(course_data_dir, exist_ok=True)
     logger.info(f"Ensuring course data directory exists: {course_data_dir}")
 
@@ -172,7 +175,7 @@ def run_php_downloader_docker(
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
         env["CHECK_UPDATES_ONLY"] = str(check_updates_only).lower()
-        env["COURSE_NAME"] = course_name
+        env["COURSE_NAME"] = safe_course_name
         env["TARGET_DIR"] = str(course_data_dir)
 
         # Run docker compose with environment variables
@@ -264,8 +267,9 @@ def run_php_downloader_docker_selective(
             )
             course_name = "course"
 
-    # Create the course data directory if it doesn't exist
-    course_data_dir = base_dir / "data" / "courses" / course_name / "downloads"
+    # Create the course data directory safely within data/courses
+    safe_course_name = sanitize_path_component(course_name, fallback="course")
+    course_data_dir = resolve_within(base_dir / "data" / "courses", safe_course_name, "downloads")
     os.makedirs(course_data_dir, exist_ok=True)
     logger.info(f"Ensuring course data directory exists: {course_data_dir}")
 
@@ -278,7 +282,7 @@ def run_php_downloader_docker_selective(
         env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
-        env["COURSE_NAME"] = course_name
+        env["COURSE_NAME"] = safe_course_name
         env["TARGET_DIR"] = str(course_data_dir)
         env["JSON_FILE"] = str(json_path.absolute())
 

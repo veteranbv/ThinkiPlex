@@ -17,6 +17,8 @@ from dotenv import load_dotenv
 
 from .pdf import PDFGenerator
 from .utils.config import Config
+from .utils.paths import extract_course_slug
+from .utils.redaction import redact_secret
 
 # Load environment variables from .env file
 config_dir = Path(__file__).resolve().parent.parent / "config"
@@ -356,7 +358,7 @@ def main() -> int:
         config = Config()
 
         # Check if the course exists
-        if f"courses.{course_name}" not in config.get("courses", {}):
+        if course_name not in config.get("courses", {}):
             logger.error(f"Course '{course_name}' not found in configuration.")
             return 1
 
@@ -435,9 +437,8 @@ def main() -> int:
         course_name = ""
         if course_link:
             try:
-                parts = course_link.split("/")
-                course_name = parts[-1]  # Get the last part of the URL
-            except Exception:
+                course_name = extract_course_slug(course_link)
+            except ValueError:
                 course_name = ""
 
         # If extraction failed, ask the user for a course name
@@ -589,17 +590,9 @@ def main() -> int:
             current_client_date = course_config.get("client_date", "")
             current_cookie_data = course_config.get("cookie_data", "")
 
-            # Only show first/last few characters of current values for better UX
-            display_client_date = (
-                current_client_date[:10] + "..."
-                if len(current_client_date) > 10
-                else current_client_date
-            )
-            display_cookie_data = (
-                current_cookie_data[:10] + "..."
-                if len(current_cookie_data) > 10
-                else current_cookie_data
-            )
+            # Never echo raw secret prefixes to the terminal
+            display_client_date = redact_secret(current_client_date)
+            display_cookie_data = redact_secret(current_cookie_data)
 
             print("\nTIP: To get these values:")
             print("1. Open your course in Chrome/Firefox Developer Tools (F12)")
