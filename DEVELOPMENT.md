@@ -48,6 +48,9 @@ To run the tests:
 pytest
 ```
 
+The tests for the PHP downloader need `php` with curl and mbstring, plus `openssl`.
+Without `php` they skip on your machine and fail in CI.
+
 ## Code Style
 
 This project follows PEP 8 style guidelines. You can check your code style using:
