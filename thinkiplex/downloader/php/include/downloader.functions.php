@@ -92,7 +92,7 @@ function chapterwise_download($datas)
         chdir($folder);
         // Half an update could mix up old and new files, so then keep the old ones.
         if ($failures === 0 || !$tracked) {
-            publish_partial();
+            publish_partial($failures === 0);
         }
         remove_partial();
 
@@ -114,11 +114,15 @@ function chapterwise_download($datas)
     }
 }
 
-// Move the files of an item to its folder, over older versions of them.
-function publish_partial()
+// Move the files of an item to its folder. Only a complete item may replace files:
+// in one that failed, a name can belong to another file than it did last time.
+function publish_partial($complete)
 {
     foreach (glob(PARTIAL . '/*/*') as $file) {
         $target = substr($file, strlen(PARTIAL . '/'));
+        if (!$complete && file_exists($target)) {
+            continue;
+        }
         if (!is_dir(dirname($target))) {
             mkdir(dirname($target), 0777);
         }

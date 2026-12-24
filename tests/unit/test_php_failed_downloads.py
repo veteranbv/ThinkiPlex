@@ -196,6 +196,28 @@ def test_failed_update_does_not_mix_up_videos_with_one_name(platform):
     assert platform.files() == {"talk.mp4": b"first", "talk-2.mp4": b"second"}
 
 
+def test_failed_retry_of_a_new_lesson_adds_files_but_replaces_none(platform):
+    """What a video is called can depend on which others failed before it."""
+    videos = [wistia(platform, "v1", "talk.mp4", b"first"), wistia(platform, "v2", "talk.mp4", b"second"),
+              wistia(platform, "v3", "extra.mp4", b"extra")]  # fmt: skip
+    platform.add("Lesson", 1, {"videos": videos})
+    lookups = {media: platform.routes.pop(f"{WISTIA}/embed/medias/{media}.json") for media in ("v1", "v2", "v3")}
+
+    platform.routes[f"{WISTIA}/embed/medias/v1.json"] = lookups["v1"]
+    assert platform.run()["failed_items"] == ["Lesson 1"]
+    assert platform.files() == {"talk.mp4": b"first"}
+
+    del platform.routes[f"{WISTIA}/embed/medias/v1.json"]
+    for media in ("v2", "v3"):
+        platform.routes[f"{WISTIA}/embed/medias/{media}.json"] = lookups[media]
+    assert platform.run()["failed_items"] == ["Lesson 1"]
+    assert platform.files() == {"talk.mp4": b"first", "extra.mp4": b"extra"}
+
+    platform.routes[f"{WISTIA}/embed/medias/v1.json"] = lookups["v1"]
+    assert platform.run()["new_items"] == ["Lesson 1"]
+    assert platform.files() == {"talk.mp4": b"first", "talk-2.mp4": b"second", "extra.mp4": b"extra"}
+
+
 def test_failed_update_leaves_nothing_to_copy_over_the_old_files(platform):
     """PHPDownloader empties the course folder and copies the next run over the library."""
     videos = [wistia(platform, "v1", "talk.mp4", b"first"), wistia(platform, "v2", "talk.mp4", b"second")]
