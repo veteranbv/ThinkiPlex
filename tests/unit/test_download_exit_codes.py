@@ -84,15 +84,41 @@ def test_missing_session_ends_with_1(platform, missing):
 
 
 @pytest.mark.parametrize(
-    "args", [[], [""], ["demo"], ["/courses/demo"], ["https://school.example"]]
+    "args",
+    [[], [""], ["demo"], ["/courses/demo"], ["https://school.example"], ["https://school.example/"]],
 )
 def test_no_usable_link_ends_with_1(platform, args):
     assert platform.run_script(*args) == 1, platform.output
     assert "Fetching course data" not in platform.output
 
 
-def test_link_with_a_query_is_the_same_course(platform):
-    assert platform.run_script(LINK + "?a=1&b=2") == 0, platform.output
+@pytest.mark.parametrize(
+    "link",
+    [
+        LINK + "?a=1&b=2",
+        LINK + "/",
+        LINK + "/lessons/1-welcome",
+        LINK + "/lessons/1-welcome/?a=1",
+        "https://school.example/courses/demo",
+        "https://school.example/courses/demo/",
+        "https://school.example/site/en/courses/demo",
+    ],
+)
+def test_other_links_to_the_same_course(platform, link):
+    assert platform.run_script(link) == 0, platform.output
+    assert sorted(platform.files()) == ["1.pdf", "2.pdf", "3.pdf", "demo.json"]
+
+
+def test_compressed_file_is_saved_as_the_original(platform):
+    platform.routes[f"{FILES}/2.pdf"] = (200, b"whole file", "gzip")
+    assert platform.run_script(LINK) == 0, platform.output
+    assert platform.files()["2.pdf"] == b"whole file"
+
+
+def test_compressed_file_that_was_cut_off_ends_with_1(platform):
+    platform.routes[f"{FILES}/2.pdf"] = (200, b"whole file", "gzip", "cut")
+    assert platform.run_script(LINK) == 1, platform.output
+    assert "2.pdf" not in platform.files()
 
 
 @pytest.mark.parametrize("content", [None, "{", '{"course": {}}'])
@@ -172,8 +198,9 @@ class Program:
         return sorted(path.name for path in self.course.glob("downloads/*/*/*.pdf"))
 
     def run(
-        self, *options: str, container_exit: int = 0, others=None, name="demo", **config
+        self, *options: str, container_exit=0, others=None, name="demo", typed="", **config
     ) -> int:
+        """Run the program. `typed` answers the questions of its menu."""
         file = self.base / "config/thinkiplex.yaml"
         file.parent.mkdir(exist_ok=True)
         course = {
@@ -187,8 +214,8 @@ class Program:
             json.dumps({"global": {"base_dir": "."}, "courses": {name: course, **(others or {})}})
         )
         done = subprocess.run(
-            [sys.executable, "-c", START, *(options if "--cookie-data" in options else ("--course", "demo", *options))],
-            cwd=self.base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+            [sys.executable, "-c", START, *(options if typed or "--cookie-data" in options else ("--course", "demo", *options))],
+            cwd=self.base, input=typed, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
             env={"PATH": f"{self.base / 'bin'}:/usr/bin:/bin", "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
                  "CALLS": str(self.base / "calls"), "CONTAINER_EXIT": str(container_exit)},
         )  # fmt: skip
@@ -240,6 +267,13 @@ def test_download_runs_only_when_asked(program, options, config, downloads):
 
 
 SESSION = ("--client-date", "date", "--cookie-data", 'a=$HOME; b="c"')
+
+
+def test_menu_puts_a_lesson_link_into_the_folder_of_its_course(program):
+    answers = ["4", "date", "cookie", LINK + "/lessons/1-welcome", ""]
+    assert program.run(typed="\n".join(answers) + "\n") == 0, program.output
+    assert program.downloads() == 1
+    assert [path.name for path in program.course.parent.iterdir()] == ["demo"]
 
 
 def test_php_without_a_container_downloads_the_course(program, platform):

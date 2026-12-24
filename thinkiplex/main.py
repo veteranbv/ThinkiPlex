@@ -550,9 +550,8 @@ def main() -> int:
             course_name = ""
             if course_link:
                 try:
-                    parts = course_link.split("/")
-                    course_name = parts[-1]  # Get the last part of the URL
-                except Exception:
+                    course_name = extract_course_slug(course_link)
+                except ValueError:
                     course_name = ""
 
             # If extraction failed, ask the user for a course name

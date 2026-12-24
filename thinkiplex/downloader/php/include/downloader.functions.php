@@ -751,7 +751,6 @@ function downloadFileChunked($srcUrl, $dstName)
         $name = $parts['filename'] . '-' . $copy . $extension;
     }
     $headers = [
-        'Accept-Encoding: gzip, deflate, br',
         'Sec-Fetch-Mode: cors',
         'Sec-Fetch-Site: cross-site',
         'x-requested-with: XMLHttpRequest',
@@ -760,6 +759,7 @@ function downloadFileChunked($srcUrl, $dstName)
     $fp = fopen($name, 'w');
     // Media can take hours, so the limit is on silence, not on the total time.
     [$ok, $status, $error] = http_get((string) $srcUrl, $headers, [
+        CURLOPT_ENCODING => '', // Unpack a compressed answer. A header alone would not.
         CURLOPT_CONNECTTIMEOUT => 60,
         CURLOPT_LOW_SPEED_LIMIT => 1,
         CURLOPT_LOW_SPEED_TIME => 60,
