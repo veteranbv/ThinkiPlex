@@ -6,12 +6,6 @@ This guide explains how to configure ThinkiPlex for your Thinkific courses.
 
 ThinkiPlex uses a YAML configuration file located at `config/thinkiplex.yaml`. If this file doesn't exist when you run ThinkiPlex, a default configuration file will be created automatically.
 
-You can also specify a different configuration file path using the `--config` command-line option:
-
-```bash
-thinkiplex --config path/to/config.yaml
-```
-
 ## Configuration Structure
 
 The configuration file has the following structure:
@@ -68,17 +62,17 @@ courses:
     audio_format: "mp3"
     client_date: "..."
     cookie_data: "..."
-    video_download_quality: "720p"
 ```
 
 ### Global Settings
 
 - `base_dir`: The base directory for ThinkiPlex data
-- `video_quality`: Default video quality for Plex (options: "Original File", "1080p", "720p", "540p", "360p", "224p")
+- `video_quality`: Quality of the videos to download (options: "Original File", "1080p", "720p", "540p", "360p", "224p")
 - `extract_audio`: Whether to extract audio from videos by default
 - `audio_quality`: Default audio quality (0-9, where 0 is best)
 - `audio_format`: Default audio format (options: "mp3", "aac", "flac", "ogg")
-- `ffmpeg_presentation_merge`: Whether to merge presentation files
+- `ffmpeg_presentation_merge`: Whether to make a video from the slides and sound of a presentation
+- `session_types`: Descriptions for kinds of lessons (see [Session Types](../session_types.md))
 
 ### Claude AI Settings
 
@@ -111,13 +105,13 @@ Each course has its own configuration under the `courses` section:
 - `course_link`: URL to the Thinkific course
 - `show_name`: Name to use in Plex
 - `season`: Season number for Plex
-- `video_quality`: Video quality for Plex (overrides global setting)
+- `video_quality`: Quality of the videos to download (overrides global setting)
 - `extract_audio`: Whether to extract audio from videos (overrides global setting)
 - `audio_quality`: Audio quality (overrides global setting)
 - `audio_format`: Audio format (overrides global setting)
 - `client_date`: Date header from network request (see Authentication Guide)
 - `cookie_data`: Cookie data from network request (see Authentication Guide)
-- `video_download_quality`: Quality for video downloads (options: "Original File", "1080p", "720p", "540p", "360p", "224p")
+- `video_download_quality`: Another name for `video_quality`. If both are set, this one counts
 
 ## Adding or Updating a Course
 
@@ -157,7 +151,6 @@ courses:
     audio_format: "mp3"
     client_date: "..."
     cookie_data: "..."
-    video_download_quality: "720p"
 ```
 
 ## Next Steps

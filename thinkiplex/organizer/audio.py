@@ -173,7 +173,8 @@ def describe_episode(
     episode: Episode, show_name: str, session_types: Dict[str, Dict[str, str]]
 ) -> str:
     """Describe an episode by the first configured session type that matches its folder."""
-    title, ep_num, folder = episode.title, episode.number, episode.folder.lower()
+    title, folder = episode.title, episode.folder.lower()
+    names = {"title": title, "show_name": show_name, "ep_num": episode.number}
     for session_key, session_info in session_types.items():
         if session_key not in folder:
             continue
@@ -183,16 +184,16 @@ def describe_episode(
         )
         if "pattern" not in session_info:
             return session_info.get("template", default)
-        match = re.search(session_info["pattern"], folder)
-        if not match or "template" not in session_info:
-            return session_info.get("default_template", default)
-        names = {"title": title, "show_name": show_name, "ep_num": ep_num}
         try:
-            # Try positional formatting first
-            return session_info["template"].format(match.group(1), **names)
-        except (IndexError, KeyError):
-            return session_info["template"].format(session_num=match.group(1), **names)
-    return f"Episode {ep_num} of the {show_name} course."
+            match = re.search(session_info["pattern"], folder)
+            if not match or "template" not in session_info:
+                return session_info.get("default_template", default)
+            groups = match.groups()
+            return session_info["template"].format(*groups, session_num=(*groups, "")[0], **names)
+        except (re.error, IndexError, KeyError, ValueError) as e:
+            logger.warning(f"The session type {session_key} in the configuration is wrong: {e!r}")
+            return default
+    return f"Episode {episode.number} of the {show_name} course."
 
 
 def _is_current(output: Path, video: Path) -> bool:
@@ -501,24 +502,12 @@ def extract_course_audio(
     except Exception as e:
         logger.warning(f"Failed to load the configuration: {e}")
 
-    # Read session types from config if available
-    session_types = None
+    # The first one that matches a lesson describes it, so those of the course come first.
+    session_types = {}
     if config:
-        # Try to get global session types first
-        session_types = config.get("session_types", {})
-
-        # Check for course-specific session types that would override globals
-        course_configs = config.get("courses", {})
-        if course_name in course_configs:
-            course_config = course_configs.get(course_name, {})
-            if "session_types" in course_config:
-                # Course-specific settings override global settings
-                session_types = course_config.get("session_types")
-
-    if not session_types:
-        # Default empty session types if not defined in config
-        session_types = {}
-        logger.info("No session types found in configuration")
+        own = config.get("courses", {}).get(course_name, {}).get("session_types") or {}
+        shared = config.get("global.session_types") or {}
+        session_types = {**own, **{k: v for k, v in shared.items() if k not in own}}
 
     if show_name is None:
         show_name = course_name

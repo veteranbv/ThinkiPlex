@@ -15,7 +15,7 @@ This configuration is useful for:
 Session types can be configured at two levels:
 
 1. **Global level**: Applies to all courses
-2. **Course-specific level**: Overrides global settings for a specific course
+2. **Course-specific level**: Added to the global ones for a specific course. One with the same key replaces the global one
 
 ## Configuration Format
 
@@ -76,7 +76,7 @@ courses:
 ## How It Works
 
 1. When processing video files for Plex, the system examines each directory name.
-2. If the directory name contains any of the session type keys, the corresponding pattern is applied.
+2. The first session type whose key is in the directory name counts, those of the course before the global ones. Its pattern is applied.
 3. If the pattern matches, session numbers are extracted and inserted into the template.
 4. The resulting description is used as metadata for the video and audio files.
 

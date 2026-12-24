@@ -52,6 +52,14 @@ def _atomic_write_yaml(path: Path, data: Dict[str, Any], *, mode: int = 0o600) -
         raise
 
 
+def download_quality(course_config: Dict[str, Any]) -> str:
+    """The quality of the videos of a course. Its option has two names."""
+    for name in ("video_download_quality", "video_quality"):
+        if course_config.get(name):
+            return course_config[name]
+    return "720p"
+
+
 class Config:
     """Configuration manager for ThinkiPlex."""
 

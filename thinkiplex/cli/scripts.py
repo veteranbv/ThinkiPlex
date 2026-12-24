@@ -18,6 +18,15 @@ from thinkiplex.utils.paths import extract_course_slug, resolve_within, sanitize
 logger = logging.getLogger(__name__)
 
 
+def _merge_presentations() -> str:
+    """Whether to make the slides of a presentation into a video, as config.php reads it."""
+    try:
+        return "true" if Config().get("global.ffmpeg_presentation_merge", True) else "false"
+    except Exception as e:  # A mistake elsewhere in the file must not stop the download.
+        logger.warning(f"Failed to load the configuration: {e}")
+        return "true"
+
+
 def _find_course(slug: str) -> Tuple[str, str]:
     """
     Find the configured course that a course file belongs to.
@@ -84,6 +93,7 @@ def run_php_downloader(
             "CLIENT_DATE": client_date,
             "COOKIE_DATA": cookie_data,
             "VIDEO_DOWNLOAD_QUALITY": video_quality,
+            "FFMPEG_PRESENTATION_MERGE": _merge_presentations(),
             "TARGET_DIR": str(target_dir),
         }
         subprocess.run(["php", str(script), *arguments], check=True, cwd=target_dir, env=env)
@@ -155,6 +165,8 @@ def run_php_downloader_docker(
     os.makedirs(course_data_dir, exist_ok=True)
     logger.info(f"Ensuring course data directory exists: {course_data_dir}")
 
+    merge_presentations = _merge_presentations()
+
     # Change to the PHP directory
     os.chdir(php_dir)
 
@@ -165,6 +177,7 @@ def run_php_downloader_docker(
         env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
+        env["FFMPEG_PRESENTATION_MERGE"] = merge_presentations
         env["COURSE_NAME"] = safe_course_name
         env["TARGET_DIR"] = str(course_data_dir)
 
@@ -257,6 +270,8 @@ def run_php_downloader_docker_selective(
     os.makedirs(course_data_dir, exist_ok=True)
     logger.info(f"Ensuring course data directory exists: {course_data_dir}")
 
+    merge_presentations = _merge_presentations()
+
     # Change to the PHP directory
     os.chdir(php_dir)
 
@@ -266,6 +281,7 @@ def run_php_downloader_docker_selective(
         env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
+        env["FFMPEG_PRESENTATION_MERGE"] = merge_presentations
         env["COURSE_NAME"] = safe_course_name
         env["TARGET_DIR"] = str(course_data_dir)
         env["JSON_FILE"] = str(json_path.absolute())
