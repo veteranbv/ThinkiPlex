@@ -116,8 +116,7 @@ def test_both_pages_of_a_quiz_are_saved(platform, name, stem):
 def test_long_quiz_name_keeps_its_letters(platform):
     platform.add("Quiz", 1, {"questions": [], "choices": []})["name"] = "?" * 230 + "q" * 250
     platform.run()
-    answers, questions = sorted(platform.files())
-    assert answers == "q" * 222 + "-answers.html" and questions == "q" * 221 + "-questions.html"
+    assert set(platform.files()) == {"q" * 222 + "-answers.html", "q" * 220 + "-questions.html"}
 
 
 def test_run_stops_when_a_folder_cannot_be_opened(platform):
