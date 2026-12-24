@@ -5,6 +5,7 @@ curl reaches it as an HTTPS proxy, so the code under test keeps its real URLs.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import socket
@@ -37,7 +38,10 @@ file_put_contents($argv[3], json_encode($download_stats));
 
 
 class Platform:
-    """Serves `routes`: "host/path" to (status, body), or (status, body, "cut" or "slow")."""
+    """Serves `routes`: "host/path" to (status, body), or (status, body, "cut" or "slow").
+
+    "gzip" before those compresses the body, whether or not the client offered that.
+    """
 
     def __init__(self, folder: Path, php: str) -> None:
         self.folder, self.php = folder, php
@@ -85,9 +89,12 @@ class Platform:
         self.asked.append(url)
         status, body, *how = self.routes.get(url, (404, b"no such thing"))
         body = body if isinstance(body, bytes) else json.dumps(body).encode()
-        location = f"Location: {how.pop()[3:]}\r\n" if how and how[0].startswith("to:") else ""
+        extra = f"Location: {how.pop()[3:]}\r\n" if how and how[0].startswith("to:") else ""
+        if how and how[0] == "gzip":
+            body, extra = gzip.compress(body), "Content-Encoding: gzip\r\n"
+            how.pop(0)
         tls.sendall(
-            f"HTTP/1.1 {status} X\r\n{location}Content-Length: {len(body)}\r\n"
+            f"HTTP/1.1 {status} X\r\n{extra}Content-Length: {len(body)}\r\n"
             "Connection: close\r\n\r\n".encode()
         )
         if how:

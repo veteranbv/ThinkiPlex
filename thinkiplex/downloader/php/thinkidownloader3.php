@@ -55,17 +55,15 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 	$contentsdata = $data["contents"];
 	init_course($data);
 } else if(isset($argv[1])) {
-	// Clean up the URL to ensure proper format
 	$url = $argv[1];
-	$url = preg_replace('/\/take\//', '/', $url); // Remove /take/ if present
-
-	// Extract the course ID
 	$p = parse_url($url);
-	if (empty($p["host"]) || empty($p["path"])) {
+	$path = preg_split('#/+#', $p["path"] ?? "", -1, PREG_SPLIT_NO_EMPTY);
+	if (empty($p["host"]) || !$path) {
 		fail("this is not a link to a course: " . $url);
 	}
-	$path = explode("/", $p["path"]);
-	$course_id = end($path);
+	// A link to a lesson goes on after the course. Same rule as extract_course_slug() in paths.py.
+	$is_take_link = count($path) >= 3 && $path[0] === "courses" && $path[1] === "take";
+	$course_id = $is_take_link ? $path[2] : end($path);
 
 	// Build the API URL
 	$api_url = "https://" . $p['host'] . "/api/course_player/v2/courses/" . $course_id;
