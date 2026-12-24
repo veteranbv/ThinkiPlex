@@ -134,22 +134,8 @@ class TranscriptionProcessor:
         if base_dir is None:
             base_dir = Path("data/courses")
         course_dir = base_dir / course_name
-        plex_dir = course_dir / "plex"
 
-        # Check if plex directory exists
-        if not plex_dir.exists():
-            raise FileNotFoundError(f"Plex directory not found: {plex_dir}")
-
-        # Get course configuration
-        course_config = self._get_course_config(course_name)
-        show_name = course_config.get("show_name", course_name.replace("-", " ").title())
-
-        # Check if home video directory exists
-        home_video_dir = plex_dir / "home-video" / show_name
-        if not home_video_dir.exists():
-            raise FileNotFoundError(f"Home video directory not found: {home_video_dir}")
-
-        # Process downloads directory directly
+        # The audio is next to the downloads, so what is in Plex does not matter here
         downloads_dir = course_dir / "downloads"
         if not downloads_dir.exists():
             raise FileNotFoundError(f"Downloads directory not found: {downloads_dir}")
@@ -373,17 +359,6 @@ class TranscriptionProcessor:
                 context += f"{content}\n\n"
 
         return context
-
-    def _get_course_config(self, course_name: str) -> Dict[str, Any]:
-        """Get the configuration for a course.
-
-        Args:
-            course_name: Name of the course
-
-        Returns:
-            Course configuration dictionary
-        """
-        return self.config.get_course_config(course_name)
 
     def transcribe_audio(self, audio_path: Union[str, Path], diarization: bool = False) -> str:
         """Transcribe an audio file.
