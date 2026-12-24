@@ -44,7 +44,13 @@ function video_downloader_wistia($wistia_id, $file_name, $quality = "720p") {
     }
 
     $full_hd_url = $video_assets[$video_assets_index]["url"];
-    $file_name = filter_filename($final_video_data["media"]["name"]);
+    $file_name = $final_video_data["media"]["name"];
+    // The name of a Wistia video can lack a file ending. Without one,
+    // neither Plex nor the transcription sees it (VIDEO_EXTENSIONS in audio.py).
+    if (!preg_match('/\.(mp4|mkv|avi|mov|webm|m4v)$/i', $file_name)) {
+        $file_name .= ".mp4";
+    }
+    $file_name = filter_filename($file_name);
 
     echo "URL : ".$full_hd_url."\n";
     echo "File Name : ".$file_name."\n";
