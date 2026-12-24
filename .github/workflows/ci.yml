@@ -79,7 +79,7 @@ jobs:
               tests/*)
                 code=true
                 ;;
-              .github/ci-requirements.*)
+              .github/ci-requirements.*|.github/scripts/*)
                 workflows=true
                 code=true
                 ;;
