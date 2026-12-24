@@ -46,6 +46,7 @@ def classify(repo: Path, changed: str) -> set:
     [
         (".github/ci-requirements.txt", {"workflows", "code"}),
         (".github/ci-requirements.in", {"workflows", "code"}),
+        (".github/scripts/check_workflow_pinning.py", {"workflows", "code"}),
         (".github/workflows/ci.yml", {"workflows", "code", "formal"}),
         (".github/workflows/review-gate-trusted.yml", {"workflows"}),
         ("tests/unit/test_media.py", {"code"}),
