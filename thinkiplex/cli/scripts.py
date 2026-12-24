@@ -4,17 +4,38 @@ Scripts Module
 This module provides functions that replace the shell scripts in the root directory.
 """
 
+import contextlib
 import json
 import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from thinkiplex.utils.config import Config
 from thinkiplex.utils.paths import extract_course_slug, resolve_within, sanitize_path_component
 
 logger = logging.getLogger(__name__)
+
+
+def _find_course(slug: str) -> Tuple[str, str]:
+    """
+    Find the configured course that a course file belongs to.
+
+    The name in the config can differ from the link, and two sites can have a
+    course with the same slug. The cookie must not go to the wrong one.
+
+    Returns:
+        Name and link of the course
+    """
+    found = []
+    for name, course in Config().get_courses().items():
+        with contextlib.suppress(ValueError):  # Another course may have a bad link.
+            if extract_course_slug(course["course_link"]) == slug:
+                found.append((name, course["course_link"]))
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} courses in the config have a link to {slug}, not 1")
+    return found[0]
 
 
 def run_php_downloader(
@@ -45,7 +66,7 @@ def run_php_downloader(
     try:
         if json_file:
             with open(json_file, encoding="utf-8") as f:
-                course_name = json.load(f)["course"]["slug"]
+                course_name, course_link = _find_course(json.load(f)["course"]["slug"])
             arguments = ["--json", str(Path(json_file).absolute())]
         elif course_link:
             course_name = extract_course_slug(course_link)
@@ -53,8 +74,6 @@ def run_php_downloader(
         else:
             logger.error("No course link or JSON file specified")
             return False
-        if not course_link:
-            course_link = Config().get_course_config(course_name).get("course_link", "")
         course_name = sanitize_path_component(course_name, fallback="course")
         target_dir = resolve_within(base_dir / "data" / "courses", course_name, "downloads")
         os.makedirs(target_dir, exist_ok=True)

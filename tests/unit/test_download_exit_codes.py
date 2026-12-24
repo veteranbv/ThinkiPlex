@@ -104,6 +104,13 @@ def test_unusable_course_file_ends_with_1(platform, content):
     assert "has no course" in platform.output
 
 
+def test_course_file_without_a_link_ends_with_1(platform):
+    file = platform.folder / "selected.json"
+    file.write_text(json.dumps(platform.course))
+    assert platform.run_script("--json", str(file)) == 1, platform.output
+    assert "the link of this course is not known" in platform.output
+
+
 def test_failed_item_of_a_course_file_ends_with_1(platform):
     file = platform.folder / "selected.json"
     file.write_text(json.dumps(platform.course))
@@ -164,7 +171,9 @@ class Program:
     def downloaded(self) -> list[str]:
         return sorted(path.name for path in self.course.glob("downloads/*/*/*.pdf"))
 
-    def run(self, *options: str, container_exit: int = 0, **config) -> int:
+    def run(
+        self, *options: str, container_exit: int = 0, others=None, name="demo", **config
+    ) -> int:
         file = self.base / "config/thinkiplex.yaml"
         file.parent.mkdir(exist_ok=True)
         course = {
@@ -174,7 +183,9 @@ class Program:
             "cookie_data": "cookie",
             **config,
         }
-        file.write_text(json.dumps({"global": {"base_dir": "."}, "courses": {"demo": course}}))
+        file.write_text(
+            json.dumps({"global": {"base_dir": "."}, "courses": {name: course, **(others or {})}})
+        )
         done = subprocess.run(
             [sys.executable, "-c", START, *(options if "--cookie-data" in options else ("--course", "demo", *options))],
             cwd=self.base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
@@ -270,6 +281,30 @@ def test_course_file_of_an_unknown_course_ends_with_1(program, platform, content
         (program.base / "selected.json").write_text(content)
     assert program.run("--run-php-json", "selected.json", *SESSION) == 1, program.output
     assert platform.asked == [] and "Traceback" not in program.output
+
+
+def other_course(link: str) -> dict:
+    return {"other": {"course_link": link, "show_name": "Other"}}
+
+
+def test_course_file_is_matched_by_the_link_not_by_the_name(program, platform):
+    program.use(platform)
+    (program.base / "selected.json").write_text(json.dumps(platform.course))
+    others = other_course("not a link")
+    options = ("--run-php-json", "selected.json", *SESSION)
+    assert program.run(*options, name="training", others=others) == 0, program.output
+    # Where a normal run of this course puts them.
+    folder = program.base / "data/courses/training/downloads"
+    assert sorted(path.name for path in folder.glob("*/*/*.pdf")) == ["1.pdf", "2.pdf", "3.pdf"]
+    assert program.downloaded() == []
+
+
+def test_cookie_is_not_sent_when_two_sites_have_the_course(program, platform):
+    program.use(platform)
+    (program.base / "selected.json").write_text(json.dumps(platform.course))
+    others = other_course("https://another.example/courses/take/demo")
+    assert program.run("--run-php-json", "selected.json", *SESSION, others=others) == 1
+    assert platform.asked == [] and "2 courses" in program.output
 
 
 def test_run_docker_uses_docker(program, platform):
