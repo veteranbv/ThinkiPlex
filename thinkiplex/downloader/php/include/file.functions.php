@@ -1,6 +1,10 @@
 <?php
 // Below some functions are sourced from stackoverflow and github :)
 
+// A file system allows 255 bytes. Leave room for what is added later: a number in front,
+// ".html", or the hidden "_transcript.txt.tmp" of a chapter.
+const MAX_NAME_BYTES = 235;
+
 function filter_filename($filename, $beautify=true) {
     // sanitize filename // Issue #29
     $filename = preg_replace(
@@ -16,10 +20,14 @@ function filter_filename($filename, $beautify=true) {
     $filename = ltrim($filename, '.-');
     // optional beautification
     if ($beautify) $filename = beautify_filename($filename);
-    // maximize filename length to 255 bytes http://serverfault.com/a/9548/44086
     $ext = pathinfo($filename, PATHINFO_EXTENSION);
-    $filename = mb_strcut(pathinfo($filename, PATHINFO_FILENAME), 0, 255 - ($ext ? strlen($ext) + 1 : 0), mb_detect_encoding($filename)) . ($ext ? '.' . $ext : '');
-    return $filename;
+    $stem = pathinfo($filename, PATHINFO_FILENAME);
+    if (strlen($filename) > MAX_NAME_BYTES && strlen($ext) > 10) {
+        // Not a file ending, but the rest of a sentence with a dot in it.
+        [$stem, $ext] = [$filename, ''];
+    }
+    $ext = $ext ? '.' . $ext : '';
+    return rtrim(mb_strcut($stem, 0, MAX_NAME_BYTES - strlen($ext), 'UTF-8'), '.-') . $ext;
 }
 
 function beautify_filename($filename) {

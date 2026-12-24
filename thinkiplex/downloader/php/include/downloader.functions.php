@@ -17,19 +17,22 @@ function create_chap_folder($datas)
     global $pwd;
     $i = 1;
     foreach ($datas["chapters"] as $data) {
-        $chap_folder_name = "$i. " . filter_filename($data["name"]);
-
-        // Create chapter folder safely
-        if (!file_exists($chap_folder_name)) {
-            mkdir($chap_folder_name, 0777);
-        }
-
-        $prev_dir = getcwd();
-        chdir($chap_folder_name);
+        $prev_dir = enter_folder("$i. " . filter_filename($data["name"]));
         chapterwise_download($data["content_ids"]);
         chdir($prev_dir);
         $i++;
     }
+}
+
+// Go into a folder and create it if needed. Returns the folder before. Without the
+// folder, files would end up in the one above, and count as saved.
+function enter_folder($name)
+{
+    $before = getcwd();
+    if ((!is_dir($name) && !mkdir($name, 0777)) || !chdir($name)) {
+        throw new RuntimeException("could not open the folder " . $name);
+    }
+    return $before;
 }
 
 // Say what went wrong. The current item is then not marked as done.
@@ -80,8 +83,7 @@ function chapterwise_download($datas)
         $failures = 0;
         $saved_files = [];
         remove_partial(); // From a run that was stopped.
-        mkdir(PARTIAL);
-        chdir(PARTIAL);
+        enter_folder(PARTIAL);
         $before = $index;
         try {
             download_contents([$id], $index);
@@ -163,6 +165,29 @@ function course_api($path)
     return $data;
 }
 
+// The file name for a page of a lesson. A long name must not push out what comes after it,
+// and a name like "..." leaves nothing to use.
+function page_name($name, $after = '.html')
+{
+    $name = filter_filename($name) === '' ? 'page' : $name;
+    return filter_filename(mb_strcut($name, 0, MAX_NAME_BYTES - strlen($after), 'UTF-8') . $after);
+}
+
+// The addresses of the MP3 files in a page. An address can go on after ".mp3" with a
+// signature, without which the site refuses the file. In HTML its "&" is "&amp;".
+function find_mp3_links($html)
+{
+    $more = '\.mp3(?:[?#]';
+    preg_match_all(
+        '~(?|"(https://[^"<>]+?' . $more . '[^"<>]*)?)"'
+        . "|'(https://[^'<>]+?" . $more . "[^'<>]*)?)'"
+        . '|(https://[^\s"\'<>]+?' . $more . '[^\s"\'<>]*)?))~i',
+        html_entity_decode($html, ENT_QUOTES | ENT_HTML5),
+        $matches
+    );
+    return $matches[1];
+}
+
 function download_contents($datas, &$index)
 {
     global $contentsdata, $FFMPEG_PRESENTATION_MERGE_FLAG, $video_download_quality;
@@ -174,16 +199,7 @@ function download_contents($datas, &$index)
                 {
                     $fname = $content["slug"].".html";
                     $fname = filter_filename($fname);
-                    $dc = $index.'.'.$content["name"].' Text';
-                    $dc = trim(filter_filename($dc));
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index.'.'.$content["name"].' Text'));
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     $temp = course_api("html_items/" . $content['contentable']);
                     $temp2 = unicode_decode($temp["html_item"]["html_text"]); //Store Unicode Decoded HTML Code to temp2
@@ -194,10 +210,7 @@ function download_contents($datas, &$index)
                     $video_set_matches = array_unique($matches, SORT_REGULAR);
                     // print_r($video_set_matches);
 
-                    # Find mp3 files inside source, should contain "https://" "thinkific.com" and ".mp3"
-                    $regex = '/https:\/\/[^"]+\.mp3/';
-                    preg_match_all($regex, $temp2, $audio_matches, PREG_SET_ORDER, 0);
-                    $audio_matches = array_unique($audio_matches, SORT_REGULAR);
+                    $audio_urls = find_mp3_links($temp2);
 
                     if (!empty($video_set_matches)) {
                         echo "Found Videoproxy in HTML Item".PHP_EOL;
@@ -207,11 +220,10 @@ function download_contents($datas, &$index)
                         }
                     }
 
-                    if (!empty($audio_matches)) {
+                    if (!empty($audio_urls)) {
                         echo "Found Audios in HTML Item".PHP_EOL;
-                        foreach ($audio_matches as $match) {
-                            $audio_url = $match[0];
-                            $audio_name = filter_filename(basename($audio_url));
+                        foreach ($audio_urls as $audio_url) {
+                            $audio_name = filter_filename(basename(strtok($audio_url, '?#')));
                             downloadFileChunked($audio_url, $audio_name);
                         }
                     }
@@ -244,16 +256,7 @@ function download_contents($datas, &$index)
 
                 if ($content["default_lesson_type_label"] == "Multimedia") //Download multimedia type
                 {
-                    $dc = $index . '. ' . $content["name"] . ' Multimedia';
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"] . ' Multimedia'));
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     $temp = course_api("iframes/" . $content['contentable']);
                     $temp2 = unicode_decode($temp["iframe"]["source_url"]);
@@ -273,9 +276,8 @@ function download_contents($datas, &$index)
                         }
                     }
 
-                    $fname = $content["name"] . ".html";
-                    $fname = preg_replace("/[^A-Za-z0-9\_\-\. \?]/", '', $fname); //You can name multimedia things that won't fit in a filename
-                    $fname = filter_filename($fname);
+                    $fname = preg_replace("/[^A-Za-z0-9\_\-\. \?]/", '', $content["name"]); //You can name multimedia things that won't fit in a filename
+                    $fname = page_name(filter_filename($fname) !== '' ? $fname : $content["name"]);
                     if ($file_contents === false) {
                         report_failure("could not read " . $temp2);
                     } else {
@@ -287,16 +289,7 @@ function download_contents($datas, &$index)
 
                 if ($content["contentable_type"] == "Lesson") // To download videos
                 {
-                    $dc = $index . '. ' . $content["name"] . ' Lesson';
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"] . ' Lesson'));
                     $vname = filter_filename($content['name']);
                     echo "Downloading Video : " . $vname . PHP_EOL;
                     $temp = course_api("lessons/" . $content['contentable']);
@@ -321,7 +314,7 @@ function download_contents($datas, &$index)
                     // save page content along with the Video
                     if(!empty($temp["lesson"]["html_text"])) {
                         echo "Saving HTML Text for ".$vname.PHP_EOL;
-                        $html_fileName = $vname . ".html";
+                        $html_fileName = page_name($vname);
                         file_put_contents($html_fileName, $temp["lesson"]["html_text"]);
                     }
 
@@ -341,19 +334,11 @@ function download_contents($datas, &$index)
                 {
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     // format : "https://".$p['host']."/api/course_player/v2/quizzes/".CONTENTABLE-ID
-                    $dc = $index . '. ' . $content["name"] . ' Quiz';
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
-                    $fname = filter_filename($content["name"] . " Answers.html");
-                    $qname = filter_filename($content["name"] . " Questions.html");
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"] . ' Quiz'));
+                    $fname = page_name($content["name"], " Answers.html");
+                    $qname = page_name($content["name"], " Questions.html");
                     $result = course_api("quizzes/" . $content["contentable"]);
+                    $file_contents_with_questions = '';
                     $file_contents_with_answers = "<h3 style='color: red;'>Answers of this Quiz are marked in RED </h3>";
                     // credited - key in choices arr base64 decode and check if string contains true or false to get option answer.
                     foreach ($result["questions"] as $qs) {
@@ -412,16 +397,7 @@ function download_contents($datas, &$index)
                 {
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     // format : "https://".$p['host']."/api/course_player/v2/pdfs/".CONTENTABLE-ID
-                    $dc = $index . '. ' . $content["name"];
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"]));
 
                     $result = course_api("pdfs/" . $content["contentable"]);
                     $pdf_url = $result["pdf"]["url"];
@@ -438,16 +414,7 @@ function download_contents($datas, &$index)
                 {
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     // format : "https://".$p['host']."/api/course_player/v2/downloads/".CONTENTABLE-ID
-                    $dc = $index . '. ' . $content["name"];
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"]));
                     $result = course_api("downloads/" . $content["contentable"]);
                     foreach ($result["download_files"] as $res) {
                         downloadFileChunked($res["download_url"], filter_filename($res["label"]));
@@ -466,16 +433,7 @@ function download_contents($datas, &$index)
                 {
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     // format : "https://".$p['host']."/api/course_player/v2/audio/".CONTENTABLE-ID
-                    $dc = $index . '. ' . $content["name"];
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"]));
 
                     $result = course_api("audio/" . $content["contentable"]);
                     $audio_url = $result["audio"]["url"];
@@ -491,16 +449,7 @@ function download_contents($datas, &$index)
                 {
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     // format : "https://".$p['host']."/api/course_player/v2/presentations/".CONTENTABLE-ID
-                    $dc = $index . '. ' . $content["name"];
-                    $dc = filter_filename($dc);
-
-                    // Create directory safely
-                    if (!file_exists($dc)) {
-                        mkdir($dc, 0777);
-                    }
-
-                    $prev_dir = getcwd();
-                    chdir($dc);
+                    $prev_dir = enter_folder(filter_filename($index . '. ' . $content["name"]));
                     $result = course_api("presentations/" . $content["contentable"]);
                     $pdf_url = $result["presentation"]["source_file_url"];
                     $pdf_name = $result["presentation"]["source_file_name"];

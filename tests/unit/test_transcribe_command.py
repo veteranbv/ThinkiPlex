@@ -96,6 +96,15 @@ def test_command_transcribes_and_summarizes_what_was_said(course):
     assert SPOKEN in request["prompt"]
 
 
+@pytest.mark.parametrize("audio_format", ["mp3", "aac", "flac", "ogg"])
+def test_every_audio_format_of_the_settings_is_transcribed(course, audio_format):
+    audio = course.chapter / "audio"
+    (audio / "talk.mp3").rename(audio / f"talk.{audio_format}")
+    done = course.run()
+    assert done.returncode == 0, done.stderr
+    assert SPOKEN in course.transcript.read_text()
+
+
 def test_notes_are_summarized_too(course):
     (course.chapter / "notes").mkdir()
     (course.chapter / "notes" / "recipe.txt").write_text("Bake for one hour")

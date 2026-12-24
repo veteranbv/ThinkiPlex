@@ -199,7 +199,7 @@ class TranscriptionProcessor:
 
         # Find the first audio file
         audio_file = None
-        for ext in [".mp3", ".m4a", ".wav", ".aac", ".flac"]:
+        for ext in [".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"]:
             audio_files = list(audio_dir.glob(f"*{ext}"))
             if audio_files:
                 audio_file = audio_files[0]

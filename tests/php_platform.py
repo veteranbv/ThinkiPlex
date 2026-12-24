@@ -40,6 +40,7 @@ file_put_contents($argv[3], json_encode($download_stats));
 class Platform:
     """Serves `routes`: "host/path" to (status, body), or (status, body, "cut" or "slow").
 
+    A route with a query ("host/path?a=b") answers only that query.
     "gzip" before those compresses the body, whether or not the client offered that.
     """
 
@@ -60,6 +61,7 @@ class Platform:
         self.cookies: set[str] = set()
         self.half_sent = threading.Event()
         self.contents: list[dict] = []
+        self.chapter = "One"
         self.listener = socket.create_server(("127.0.0.1", 0))
         threading.Thread(target=self._accept, daemon=True).start()
 
@@ -81,13 +83,14 @@ class Platform:
                 with context.wrap_socket(conn, server_side=True) as tls:
                     head = _read_head(tls)
                     self.cookies |= {x[8:] for x in head.splitlines() if x.lower().startswith("cookie: ")}
-                    self._answer(tls, host + head.split(" ")[1].split("?")[0])
+                    self._answer(tls, host + head.split(" ")[1])
         except OSError:
             pass
 
     def _answer(self, tls: ssl.SSLSocket, url: str) -> None:
-        self.asked.append(url)
-        status, body, *how = self.routes.get(url, (404, b"no such thing"))
+        path = url.split("?")[0]
+        self.asked.append(path)
+        status, body, *how = self.routes.get(url) or self.routes.get(path, (404, b"no such thing"))
         body = body if isinstance(body, bytes) else json.dumps(body).encode()
         extra = f"Location: {how.pop()[3:]}\r\n" if how and how[0].startswith("to:") else ""
         if how and how[0] == "gzip":
@@ -108,7 +111,8 @@ class Platform:
     def add(self, kind: str, number: int, answer: dict, *, updated: str = "day 1") -> dict:
         """Add one item to the only chapter. `answer` is what its API call returns."""
         path = {"Lesson": "lessons", "Pdf": "pdfs", "Download": "downloads", "Audio": "audio",
-                "HtmlItem": "html_items", "Quiz": "quizzes", "Presentation": "presentations"}  # fmt: skip
+                "HtmlItem": "html_items", "Quiz": "quizzes", "Presentation": "presentations",
+                "Multimedia": "iframes"}  # fmt: skip
         item = {"id": number, "name": f"{kind} {number}", "slug": f"item-{number}", "updated_at": updated,
                 "contentable_type": kind, "contentable": number, "default_lesson_type_label": kind}  # fmt: skip
         self.contents.append(item)
@@ -120,7 +124,7 @@ class Platform:
         driver.write_text(DRIVER)
         ids = [item["id"] for item in self.contents]
         course.write_text(
-            json.dumps({"chapters": [{"name": "One", "content_ids": ids}], "contents": self.contents})
+            json.dumps({"chapters": [{"name": self.chapter, "content_ids": ids}], "contents": self.contents})
         )
         proxy = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
         return subprocess.Popen(
