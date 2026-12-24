@@ -83,3 +83,13 @@ def php() -> str:
             pytest.fail("CI must have php, or these checks never run")
         pytest.skip("needs php with curl and mbstring")
     return found
+
+
+@pytest.fixture(scope="session")
+def ffmpeg() -> str:
+    found = shutil.which("ffmpeg")
+    if found is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must have ffmpeg, or these checks never run")
+        pytest.skip("needs ffmpeg")
+    return found
