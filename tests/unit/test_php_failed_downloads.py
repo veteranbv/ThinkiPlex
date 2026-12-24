@@ -59,11 +59,17 @@ def test_stopped_run_leaves_no_half_file_under_the_real_name(platform):
     assert platform.half_sent.wait(15)
     proc.terminate()
     proc.communicate(timeout=10)
-    assert "notes.pdf" not in platform.files() and platform.tracked() == []
+    # Only the folder for unfinished items has it.
+    chapter = platform.course_dir / "1. one"
+    assert [path.name for path in chapter.iterdir()] == [".partial"]
+    assert platform.tracked() == []
 
-    platform.routes[f"{FILES}/notes.pdf"] = (200, b"whole file")
+    # The course can change before the next run, so what is left may not be wanted.
+    platform.routes[f"{API}/pdfs/1"] = (200, pdf("new.pdf"))
+    platform.routes[f"{FILES}/new.pdf"] = (200, b"new file")
     platform.run()
-    assert platform.files() == {"notes.pdf": b"whole file"}
+    assert platform.files() == {"new.pdf": b"new file"}
+    assert [path.name for path in chapter.iterdir()] == ["1.pdf-1"]
 
 
 def test_half_file_from_an_older_version_is_replaced(platform):
@@ -140,6 +146,21 @@ def test_item_without_a_date_is_downloaded_once(platform):
     assert platform.run()["skipped_items"] == ["Pdf 1"]
 
 
+def test_item_of_an_unsupported_type_is_not_called_done(platform):
+    platform.contents.append({"id": 1, "name": "Homework", "contentable_type": "Assignment",
+                              "default_lesson_type_label": "Assignment"})  # fmt: skip
+    stats = platform.run()
+    assert stats["new_items"] == stats["failed_items"] == [] and platform.tracked() == []
+
+
+def test_two_items_can_link_to_one_file(platform):
+    platform.add("Pdf", 1, pdf())
+    platform.add("Pdf", 2, pdf())
+    platform.routes[f"{FILES}/notes.pdf"] = (200, b"pdf")
+    platform.run()
+    assert len(list(platform.course_dir.rglob("notes.pdf"))) == 2
+
+
 def test_one_dead_video_does_not_stop_the_course(platform):
     dead = {"storage_location": "wistia", "identifier": "gone"}
     platform.add("Lesson", 1, {"videos": [dead, wistia(platform, "v1", "one.mp4", b"1")]})
@@ -159,6 +180,32 @@ def test_two_videos_with_one_name_are_both_kept(platform):
     item["updated_at"] = "day 2"
     platform.run()
     assert platform.files() == {"talk.mp4": b"first", "talk-2.mp4": b"second"}
+
+
+def test_failed_update_does_not_mix_up_videos_with_one_name(platform):
+    """The second video must not take the name, and the place, of the first."""
+    videos = [wistia(platform, "v1", "talk.mp4", b"first"), wistia(platform, "v2", "talk.mp4", b"second")]
+    item = platform.add("Lesson", 1, {"videos": videos})
+    platform.run()
+    item["updated_at"] = "day 2"
+    lookup = platform.routes.pop(f"{WISTIA}/embed/medias/v1.json")
+    assert platform.run()["failed_items"] == ["Lesson 1"]
+    assert platform.files() == {"talk.mp4": b"first", "talk-2.mp4": b"second"}
+    platform.routes[f"{WISTIA}/embed/medias/v1.json"] = lookup
+    assert platform.run()["updated_items"] == ["Lesson 1"]
+    assert platform.files() == {"talk.mp4": b"first", "talk-2.mp4": b"second"}
+
+
+def test_failed_update_leaves_nothing_to_copy_over_the_old_files(platform):
+    """PHPDownloader empties the course folder and copies the next run over the library."""
+    videos = [wistia(platform, "v1", "talk.mp4", b"first"), wistia(platform, "v2", "talk.mp4", b"second")]
+    item = platform.add("Lesson", 1, {"videos": videos, "lesson": {"html_text": "text"}})
+    platform.run()
+    shutil.rmtree(platform.course_dir / "1. one")
+    item["updated_at"] = "day 2"
+    del platform.routes[f"{WISTIA}/embed/medias/v1.json"]
+    assert platform.run()["failed_items"] == ["Lesson 1"]
+    assert platform.files() == {}
 
 
 def test_native_video_failure_is_reported(platform):
@@ -236,8 +283,29 @@ def test_presentation_is_done_once_and_rebuilt_when_updated(platform, slides):
     platform.routes[f"{FILES}/slide.png"] = (500, b"")
     assert platform.run(MERGE="1")["failed_items"] == ["Presentation 1"]
     assert "ffmpeg could not run" not in platform.output
-    assert platform.files()[video] == first[video]
+    assert platform.files() == first | {"ffmpeg.log": platform.files()["ffmpeg.log"]}
 
     platform.routes[f"{FILES}/slide.png"] = (200, pictures[1])
     assert platform.run(MERGE="1")["updated_items"] == ["Presentation 1"]
     assert platform.files()[video] not in (b"", first[video])
+
+
+def test_new_presentation_without_a_slide_keeps_only_the_document(platform, slides):
+    platform.routes[f"{FILES}/slide.png"] = (500, b"")
+    assert platform.run(MERGE="1")["failed_items"] == ["Presentation 1"]
+    assert sorted(platform.files()) == ["deck.pdf"]
+
+
+def test_presentation_waits_for_ffmpeg_if_a_video_is_wanted(platform, slides, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert platform.run(MERGE="1", PATH=str(empty))["failed_items"] == ["Presentation 1"]
+    assert sorted(platform.files()) == ["deck.pdf"]
+    assert platform.run(MERGE="1")["new_items"] == ["Presentation 1"]
+    assert "1-presentation-1-merged.mp4" in platform.files()
+
+
+def test_presentation_without_a_video_does_not_need_ffmpeg(platform, slides, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert platform.run(PATH=str(empty))["new_items"] == ["Presentation 1"]

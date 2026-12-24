@@ -128,8 +128,9 @@ class Platform:
         return json.loads((self.folder / "stats.json").read_text())
 
     def tracked(self) -> list[str]:
-        saved = json.loads((self.course_dir / ".download_tracking").read_text() or "{}")
-        return sorted(entry["name"] for entry in saved.values()) if saved else []
+        path = self.course_dir / ".download_tracking"
+        saved = json.loads(path.read_text()) if path.exists() else {}
+        return sorted(entry["name"] for entry in saved.values())
 
     def files(self) -> dict[str, bytes]:
         """Every file by name, without the tracking file."""

@@ -40,53 +40,111 @@ function report_failure($message)
     echo "Failed: " . $message . PHP_EOL;
 }
 
-// Download a chapter. An item that fails leaves the others alone, and the next
-// run tries it again.
+// Download a chapter. Each item is first put together in PARTIAL, so a stopped
+// run leaves nothing that looks finished. An item that fails does not stop the
+// others, and the next run tries it again.
+const PARTIAL = '.partial';
+
 function chapterwise_download($datas)
 {
-    global $contentsdata, $download_stats, $failures;
-    $names = array_column($contentsdata, 'name', 'id');
+    global $contentsdata, $download_stats, $failures, $saved_files, $pwd;
+    $contents = array_column($contentsdata, null, 'id');
     $folder = getcwd();
+    $tracking_file = $pwd . "/.download_tracking"; // One for the whole course.
+    $tracking_data = [];
+    if (file_exists($tracking_file)) {
+        $tracking_data = json_decode(file_get_contents($tracking_file), true);
+        if (!is_array($tracking_data)) {
+            echo "Warning: the tracking file is damaged, so everything is downloaded again." . PHP_EOL;
+            $tracking_data = [];
+        }
+    }
+
     $index = 1;
     foreach ($datas as $id) {
+        if (!isset($contents[$id])) {
+            continue;
+        }
+        $content = $contents[$id];
+        $content_hash = md5($id . '_' . $content["contentable_type"]);
+        $tracked = $tracking_data[$content_hash] ?? null;
+        // Without a date there is no way to see a change, so keep the one on file.
+        $last_modified = $content['updated_at'] ?? $content['created_at'] ?? $tracked['last_modified'] ?? 'unknown';
+        if ($tracked && ($tracked['last_modified'] ?? $last_modified) == $last_modified) {
+            echo "Skipping " . $content["name"] . " (already downloaded)" . PHP_EOL;
+            $download_stats['skipped_items'][] = $content["name"];
+            $index++;
+            continue;
+        }
+
         $failures = 0;
-        $next = $index + 1;
+        $saved_files = [];
+        remove_partial(); // From a run that was stopped.
+        mkdir(PARTIAL);
+        chdir(PARTIAL);
+        $before = $index;
         try {
             download_contents([$id], $index);
         } catch (Throwable $e) {
             report_failure($e->getMessage());
-            $index = $next; // Folder numbers must not depend on what failed.
+            $index = $before + 1; // Folder numbers must not depend on what failed.
         }
         chdir($folder);
+        // Half an update could mix up old and new files, so then keep the old ones.
+        if ($failures === 0 || !$tracked) {
+            publish_partial();
+        }
+        remove_partial();
+
+        if ($failures === 0 && $index > $before) { // Some types are not supported.
+            $tracking_data[$content_hash] = [
+                'id' => $id,
+                'type' => $content["contentable_type"],
+                'name' => $content["name"],
+                'last_modified' => $last_modified,
+                'downloaded_at' => date('Y-m-d H:i:s')
+            ];
+            save_tracking($tracking_file, $tracking_data);
+        }
         if ($failures > 0) {
-            $download_stats['failed_items'][] = $names[$id];
+            $download_stats['failed_items'][] = $content["name"];
+        } else if ($index > $before) {
+            $download_stats[$tracked ? 'updated_items' : 'new_items'][] = $content["name"];
         }
     }
 }
 
-// Remember an item as done, unless part of it failed.
-function finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified)
+// Move the files of an item to its folder, over older versions of them.
+function publish_partial()
 {
-    global $download_stats, $failures;
-    if ($failures > 0) {
-        return;
+    foreach (glob(PARTIAL . '/*/*') as $file) {
+        $target = substr($file, strlen(PARTIAL . '/'));
+        if (!is_dir(dirname($target))) {
+            mkdir(dirname($target), 0777);
+        }
+        if (!rename($file, $target)) {
+            report_failure("could not save " . $target);
+        }
     }
-    $list = isset($tracking_data[$content_hash]) ? 'updated_items' : 'new_items';
-    $tracking_data[$content_hash] = [
-        'id' => $content["id"],
-        'type' => $content["contentable_type"],
-        'name' => $content["name"],
-        'last_modified' => $last_modified,
-        'downloaded_at' => date('Y-m-d H:i:s')
-    ];
-    // Replace the file in one step, so a stopped run or a full disk cannot damage it.
+}
+
+function remove_partial()
+{
+    array_map('unlink', glob(PARTIAL . '/*/*'));
+    array_map('rmdir', glob(PARTIAL . '/*'));
+    if (is_dir(PARTIAL)) {
+        rmdir(PARTIAL);
+    }
+}
+
+// Replace the file in one step, so a stopped run or a full disk cannot damage it.
+function save_tracking($tracking_file, $tracking_data)
+{
     $json = json_encode($tracking_data, JSON_PRETTY_PRINT);
     if (file_put_contents($tracking_file . '.tmp', $json) !== strlen($json)
         || !rename($tracking_file . '.tmp', $tracking_file)) {
         report_failure("could not save " . $tracking_file);
-        return;
     }
-    $download_stats[$list][] = $content["name"];
 }
 
 // Ask the course site about one item.
@@ -103,48 +161,11 @@ function course_api($path)
 
 function download_contents($datas, &$index)
 {
-    global $contentsdata, $root_project_dir, $FFMPEG_PRESENTATION_MERGE_FLAG, $video_download_quality;
-    global $download_stats, $failures;
-    global $pwd; // Add pwd to global variables
-
-    // Initialize tracking data once - store in course directory instead of PHP directory
-    $tracking_file = $pwd . "/.download_tracking";
-    if (!file_exists($tracking_file)) {
-        @mkdir(dirname($tracking_file), 0777, true);
-        file_put_contents($tracking_file, "{}");
-    }
-    $tracking_data = json_decode(file_get_contents($tracking_file), true);
-    if (!is_array($tracking_data)) {
-        echo "Warning: the tracking file is damaged, so everything is downloaded again." . PHP_EOL;
-        $tracking_data = [];
-    }
+    global $contentsdata, $FFMPEG_PRESENTATION_MERGE_FLAG, $video_download_quality;
 
     foreach ($datas as $data) {
         foreach ($contentsdata as $content) {
             if ($content["id"] == $data) {
-                // Create a unique content identifier for tracking downloads
-                $content_id = $content["id"];
-                $content_type = $content["contentable_type"];
-                $content_hash = md5($content_id . '_' . $content_type);
-
-                // Without a date there is no way to see a change, so keep the one on file.
-                $last_modified = $content['updated_at'] ?? $content['created_at']
-                    ?? $tracking_data[$content_hash]['last_modified'] ?? 'unknown';
-
-                // Check if this content has already been downloaded
-                $is_new = !isset($tracking_data[$content_hash]);
-                $is_updated = isset($tracking_data[$content_hash]) &&
-                             isset($tracking_data[$content_hash]['last_modified']) &&
-                             $tracking_data[$content_hash]['last_modified'] != $last_modified;
-
-                // Skip if already downloaded and content hasn't changed
-                if (!$is_new && !$is_updated) {
-                    echo "Skipping " . $content["name"] . " (already downloaded)" . PHP_EOL;
-                    $download_stats['skipped_items'][] = $content["name"]; // Track skipped item
-                    $index++;
-                    continue;
-                }
-
                 if ($content["contentable_type"] == "HtmlItem") //For Downloading Notes which are in HTML Unicode Format
                 {
                     $fname = $content["slug"].".html";
@@ -215,8 +236,6 @@ function download_contents($datas, &$index)
                     fclose($myfile);
                     chdir($prev_dir);
                     $index++;
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
                 }
 
                 if ($content["default_lesson_type_label"] == "Multimedia") //Download multimedia type
@@ -260,8 +279,6 @@ function download_contents($datas, &$index)
                     }
                     chdir($prev_dir);
                     $index++;
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
                 }
 
                 if ($content["contentable_type"] == "Lesson") // To download videos
@@ -314,8 +331,6 @@ function download_contents($datas, &$index)
 
                     chdir($prev_dir);
                     $index++;
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
                 }
 
                 if ($content["contentable_type"] == "Quiz") // Download Quiz Questions with Answers
@@ -382,8 +397,6 @@ function download_contents($datas, &$index)
 
                     chdir($prev_dir);
                     $index++;
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
                 }
 
                 if ($content["contentable_type"] == "Assignment") // Download assignment
@@ -413,8 +426,6 @@ function download_contents($datas, &$index)
                     $fileName = filter_filename($fileName);
                     downloadFileChunked($pdf_url, $fileName);
 
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
-
                     chdir($prev_dir);
                     $index++;
                 }
@@ -437,8 +448,6 @@ function download_contents($datas, &$index)
                     foreach ($result["download_files"] as $res) {
                         downloadFileChunked($res["download_url"], filter_filename($res["label"]));
                     }
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
 
                     chdir($prev_dir);
                     $index++;
@@ -470,8 +479,6 @@ function download_contents($datas, &$index)
                     $fileName = filter_filename(urldecode(basename($parts["path"])));
                     downloadFileChunked($audio_url, $fileName);
 
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
-
                     chdir($prev_dir);
                     $index++;
                 }
@@ -496,40 +503,9 @@ function download_contents($datas, &$index)
                     $pdf_name = filter_filename($pdf_name);
                     downloadFileChunked($pdf_url, $pdf_name);
 
-                    $MULTIPURPOSE_FLAG = false;
-                    exec("ffmpeg -version", $output, $return);
-                    if($return == 0){
-                        $MULTIPURPOSE_FLAG = true;
-                    } else {
-                        echo "ffmpeg is not installed. Optionally, install ffmpeg to merge presentation images and audio into a video file.".PHP_EOL;
+                    if ($FFMPEG_PRESENTATION_MERGE_FLAG) {
+                        merge_presentation($result["presentation_items"], filter_filename($content["contentable"]."-".$content["name"]."-merged.mp4"));
                     }
-
-                    $merged_video_name = filter_filename($content["contentable"]."-".$content["name"]."-merged.mp4");
-                    if(file_exists($merged_video_name) && !$is_updated){
-                       $MULTIPURPOSE_FLAG = false;
-                       echo "Merged PPT Video already exists. Skipping. ".$dc.PHP_EOL;
-                    }
-
-                    if($MULTIPURPOSE_FLAG == true && $FFMPEG_PRESENTATION_MERGE_FLAG == true){
-
-                        // Download Image and Audio files
-                        echo "Downloading Images and Audio files".PHP_EOL;
-                        foreach ($result["presentation_items"] as $res) {
-                            if ($res["audio_file_url"] != null) {
-                                downloadFileChunked("https:".$res["audio_file_url"], filter_filename($res["position"].$res["audio_file_name"]));
-                            }
-
-                            if($res["image_file_url"] != null) {
-                                downloadFileChunked("https:".$res["image_file_url"], filter_filename($res["position"].$res["image_file_name"]));
-                            }
-                        }
-                        // A video with a slide missing is worse than none: the next run tries again.
-                        if ($failures === 0) {
-                            merge_presentation($result["presentation_items"], $merged_video_name);
-                        }
-                    }
-
-                    finish_item($tracking_file, $tracking_data, $content_hash, $content, $last_modified);
 
                     chdir($prev_dir);
                     $index++;
@@ -539,10 +515,17 @@ function download_contents($datas, &$index)
     }
 }
 
-// Merge the images and audio of each slide, then all slides, into one video.
+// Download the images and audio of all slides and merge them into one video. A
+// video with a slide missing is worse than none, so any failure leaves nothing.
 function merge_presentation($slides, $merged_video_name)
 {
     global $root_project_dir, $failures;
+    exec("ffmpeg -version", $output, $return);
+    if ($return != 0) {
+        report_failure("the slides were not merged into a video, because ffmpeg is not installed");
+        return;
+    }
+    $before = $failures;
     $run = function ($cmd) use ($root_project_dir) {
         exec($cmd, $output, $return);
         file_put_contents($root_project_dir."/ffmpeg.log", implode(PHP_EOL, $output), FILE_APPEND);
@@ -550,42 +533,39 @@ function merge_presentation($slides, $merged_video_name)
             report_failure("ffmpeg could not run " . $cmd);
         }
     };
-    echo "Merging Images and Audio files into a video file".PHP_EOL;
-    $videos = [];
+    $temporary = ['list.txt'];
+    $list = [];
+    echo "Downloading Images and Audio files and merging them into a video file".PHP_EOL;
     foreach ($slides as $res) {
-        if ($res["image_file_url"] != null) {
+        if ($res["image_file_url"] != null && $failures === $before) {
             $audio_name = filter_filename($res["position"].$res["audio_file_name"]);
             $image_name = filter_filename($res["position"].$res["image_file_name"]);
             $video_name = filter_filename($res["position"]."-slide.mp4");
+            array_push($temporary, $image_name, $audio_name, $video_name);
+            downloadFileChunked("https:".$res["image_file_url"], $image_name);
             // Single quotes aren't working in Windows.
             $cmd = 'ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $audio_name .'" -c:a copy -r 1 -vcodec libx264 -shortest "'. $video_name . '" -hide_banner -loglevel error';
-            // If there is no audio file, then merge only image file with a null audio file of 5 seconds duration
-            if($res["audio_file_url"] == null){
+            if ($res["audio_file_url"] != null) {
+                downloadFileChunked("https:".$res["audio_file_url"], $audio_name);
+            } else {
+                // If there is no audio file, then merge only image file with a null audio file of 5 seconds duration
                 $cmd = 'ffmpeg -r 1 -loop 1 -t 5 -y -i "'. $image_name .'" -f lavfi -i anullsrc -c:a aac -r 1 -vcodec libx264 -shortest "'. $video_name . '" -hide_banner -loglevel error';
             }
-            $run($cmd);
-            $videos[$res["position"]] = $video_name;
-
-            unlink($image_name);
-            if($res["audio_file_url"] != null){
-                unlink($audio_name);
+            if ($failures === $before) {
+                $run($cmd);
             }
+            $list[$res["position"]] = "file '".$video_name."'".PHP_EOL;
         }
     }
-    ksort($videos);
-    file_put_contents("list.txt", implode(array_map(fn($video) => "file '".$video."'".PHP_EOL, $videos)));
-    // Merge under another name, so an existing video is only replaced by a whole one.
-    echo "Merging all video files into a single video file".PHP_EOL;
-    $partial = '.merged.part.mp4';
-    $run('ffmpeg -y -f concat -safe 0 -i list.txt -c copy "'.$partial.'" -hide_banner -loglevel error');
-    if ($failures === 0) {
-        rename($partial, $merged_video_name);
+    if ($failures === $before) {
+        ksort($list);
+        file_put_contents("list.txt", implode($list));
+        $run('ffmpeg -y -f concat -safe 0 -i list.txt -c copy "'.$merged_video_name.'" -hide_banner -loglevel error');
     }
-    foreach ([...$videos, $partial, 'list.txt'] as $file) {
-        if (file_exists($file)) {
-            unlink($file);
-        }
+    if ($failures > $before) {
+        $temporary[] = $merged_video_name;
     }
+    array_map('unlink', array_filter($temporary, 'is_file'));
 }
 
 // Thinkific's own player host. "videoproxy" lessons are fetched from it.
@@ -745,17 +725,16 @@ function fdownload($url, $file_name = null)
     downloadFileChunked($durl, $fname);
 }
 
-// Save a URL under $dstName. The file gets its name only once it is complete,
-// so a failed or stopped download never looks like a finished one.
+// Save a URL under $dstName in the current item's folder.
 function downloadFileChunked($srcUrl, $dstName)
 {
-    global $saved_files; // Path to URL, for what this run saved.
+    global $saved_files; // Name to URL, for this item.
     $parts = pathinfo($dstName);
     $extension = isset($parts['extension']) ? '.' . $parts['extension'] : '';
     $name = $dstName;
     // Files of one item can share a name. Number them instead of losing one.
-    for ($copy = 2; isset($saved_files[getcwd() . '/' . $name]); $copy++) {
-        if ($saved_files[getcwd() . '/' . $name] === $srcUrl) {
+    for ($copy = 2; isset($saved_files[$name]); $copy++) {
+        if ($saved_files[$name] === $srcUrl) {
             return;
         }
         $name = $parts['filename'] . '-' . $copy . $extension;
@@ -767,19 +746,17 @@ function downloadFileChunked($srcUrl, $dstName)
         'x-requested-with: XMLHttpRequest',
         'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/78.0.3904.70 Safari/537.36',
     ];
-    $partial = '.download.part';
-    $fp = fopen($partial, 'w');
+    $fp = fopen($name, 'w');
     // Media can take hours, so the limit is on silence, not on the total time.
     [$ok, $status, $error] = http_get((string) $srcUrl, $headers, [
         CURLOPT_CONNECTTIMEOUT => 60,
         CURLOPT_LOW_SPEED_LIMIT => 1,
         CURLOPT_LOW_SPEED_TIME => 60,
     ], $fp);
-    $ok = fclose($fp) && $ok && $status === 200;
-    if (!$ok || !rename($partial, $name)) {
-        unlink($partial);
+    if (!fclose($fp) || !$ok || $status !== 200) {
+        unlink($name);
         report_failure("could not download " . $name . " (HTTP status " . $status . ") " . $error);
         return;
     }
-    $saved_files[getcwd() . '/' . $name] = $srcUrl;
+    $saved_files[$name] = $srcUrl;
 }
