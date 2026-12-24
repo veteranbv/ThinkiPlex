@@ -124,6 +124,40 @@ def test_old_folder_on_another_drive_is_emptied(tmp_path, monkeypatch):
     assert list((tmp_path / "drive").iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    "link, target",
+    [
+        ("courses/demo/downloads/a.mp4", "downloads/demo/a.mp4"),
+        ("courses/demo/downloads/a.mp4", "downloads/demo/b.mp4"),
+        ("courses/demo/downloads", "downloads/demo"),
+        ("courses/demo", "downloads/demo"),
+    ],
+)
+def test_link_to_an_old_file_is_not_a_copy(tmp_path, monkeypatch, capsys, link, target):
+    data = tmp_path / "data"
+    write(data, {"downloads/demo/a.mp4": "video", "downloads/demo/b.mp4": "video"})
+    (data / link).parent.mkdir(parents=True, exist_ok=True)
+    (data / link).symlink_to(data / target)
+    assert run(tmp_path, monkeypatch) is True
+    assert (data / "courses/demo/downloads/a.mp4").read_text() == "video"
+    if link != "courses/demo":  # There the copy gets its own place behind the link.
+        assert ": a link in data/courses leads to it" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads all")
+@pytest.mark.parametrize("folder", ["downloads", "downloads/demo", "courses"])
+def test_folder_that_cannot_be_listed_is_reported(tmp_path, monkeypatch, capsys, folder):
+    write(tmp_path / "data", OLD)
+    locked = tmp_path / "data" / folder
+    locked.chmod(0o300)
+    try:
+        assert run(tmp_path, monkeypatch) is False
+    finally:
+        locked.chmod(0o700)
+    assert f"data/{folder}: could not be read" in capsys.readouterr().out
+    assert "video" in read(tmp_path / "data").values()
+
+
 def test_nothing_to_move_asks_nothing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("builtins.input", lambda _="": pytest.fail("asked"))

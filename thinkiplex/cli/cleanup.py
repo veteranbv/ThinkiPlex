@@ -15,13 +15,19 @@ from typing import List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
-def _planned_moves(data_dir: Path) -> List[Tuple[Path, Optional[Path]]]:
-    """List every file of the old layout with its new place, or None if it has none."""
+def _planned_moves(data_dir: Path, unreadable: List[OSError]) -> List[Tuple[Path, Optional[Path]]]:
+    """
+    List every file of the old layout with its new place, or None if it has none.
+
+    A folder that cannot be listed is added to `unreadable`.
+    """
     courses_dir = data_dir / "courses"
     moves: List[Tuple[Path, Optional[Path]]] = []
     for kind in ("downloads", "plex"):
         old_dir = data_dir / kind
-        for folder, subfolders, names in os.walk(old_dir):
+        if not os.path.lexists(old_dir):
+            continue
+        for folder, subfolders, names in os.walk(old_dir, onerror=unreadable.append):
             for name in names:
                 old = Path(folder, name)
                 course, *rest = old.relative_to(old_dir).parts
@@ -29,10 +35,21 @@ def _planned_moves(data_dir: Path) -> List[Tuple[Path, Optional[Path]]]:
             # A linked folder is not walked, so its files are not copied either.
             links = [Path(folder, name) for name in subfolders if Path(folder, name).is_symlink()]
             moves.extend((link, None) for link in links)
-    for old in courses_dir.glob("*.json"):
-        if old.is_file():
-            moves.append((old, courses_dir / old.stem / old.name))
+    if os.path.lexists(courses_dir):
+        for _, _, names in os.walk(courses_dir, onerror=unreadable.append):
+            old_files = [courses_dir / name for name in names if name.endswith(".json")]
+            moves.extend((old, courses_dir / old.stem / old.name) for old in old_files)
+            break
     return moves
+
+
+def _file_id(path: Path) -> Optional[Tuple[int, int]]:
+    """Identify the file behind a path, also through links."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_dev, status.st_ino
 
 
 def _copy_if_missing(old: Path, new: Path) -> bool:
@@ -67,15 +84,21 @@ def consolidate_data_structure() -> bool:
     An old file is removed only when the same file is in its new place.
 
     Returns:
-        True if successful, False if a file could not be copied
+        True if successful, False if a file could not be read or copied
     """
     base_dir = Path.cwd()
     data_dir = base_dir / "data"
     copied: List[Path] = []
     left: List[str] = []
-    failed = False
+    unreadable: List[OSError] = []
+    moves = _planned_moves(data_dir, unreadable)
+    left.extend(
+        f"{Path(e.filename).relative_to(base_dir)}: could not be read ({e.strerror})"
+        for e in unreadable
+    )
+    failed = bool(unreadable)
 
-    for old, new in _planned_moves(data_dir):
+    for old, new in moves:
         name = old.relative_to(base_dir)
         if new is None:
             left.append(f"{name}: not in the folder of a course")
@@ -88,6 +111,15 @@ def consolidate_data_structure() -> bool:
         except OSError as e:
             failed = True
             left.append(f"{name}: could not be copied ({e})")
+
+    # A link in data/courses to an old file is no copy of it.
+    linked = {_file_id(new) for _, new in moves if new}
+    left.extend(
+        f"{old.relative_to(base_dir)}: a link in data/courses leads to it"
+        for old in copied
+        if _file_id(old) in linked
+    )
+    copied = [old for old in copied if _file_id(old) not in linked]
 
     print(f"\n{len(copied)} old files are now also in data/courses.")
     if left:
