@@ -205,11 +205,12 @@ def generate_pdf(course_id: str) -> bool:
         course_id: ID of the course
 
     Returns:
-        True if successful, False otherwise
+        True if successful, False if the PDF or a file for it could not be created
     """
+    logger.info(f"Generating PDF for course: {course_id}")
+    pdf_generator = None
+    is_created = False
     try:
-        logger.info(f"Generating PDF for course: {course_id}")
-
         # Initialize the PDF generator
         pdf_generator = PDFGenerator()
 
@@ -217,12 +218,22 @@ def generate_pdf(course_id: str) -> bool:
         output_file = pdf_generator.generate_course_pdf(course_id)
 
         logger.info(f"PDF generation complete: {output_file}")
-        print(f"PDF generated successfully: {output_file}")
-        return True
+        print(f"PDF generated: {output_file}")
+        is_created = True
     except Exception as e:
         logger.error(f"Error generating PDF: {e}")
         print(f"Error generating PDF: {e}")
+
+    if pdf_generator and pdf_generator.other_files:
+        print("These files are not in the PDF, because their type cannot be converted:")
+        for path in pdf_generator.other_files:
+            print(f"  {path}")
+    if pdf_generator and pdf_generator.failed_files:
+        print("These files are not in the PDF, because of an error:")
+        for line in pdf_generator.failed_files:
+            print(f"  {line}")
         return False
+    return is_created
 
 
 def interactive_menu_pdf_generation() -> bool:

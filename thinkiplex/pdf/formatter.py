@@ -388,10 +388,6 @@ def create_toc_page(
                 font-weight: bold;
             }}
             .toc-title {{
-                flex-grow: 1;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
                 max-width: 80%;
             }}
             .dots {{

@@ -496,6 +496,12 @@ def convert_text_to_pdf(
         raise
 
 
+def count_pages(pdf_file: Union[str, Path]) -> int:
+    """Count the pages of a PDF file."""
+    with open(pdf_file, "rb") as f:
+        return len(PyPDF2.PdfReader(f).pages)
+
+
 def merge_pdfs(pdf_files: list[Union[str, Path]], output_file: Union[str, Path]) -> Path:
     """
     Merge multiple PDF files into a single PDF.
@@ -506,6 +512,9 @@ def merge_pdfs(pdf_files: list[Union[str, Path]], output_file: Union[str, Path])
 
     Returns:
         Path to the merged PDF file
+
+    Raises:
+        Exception: If one of the files is missing or cannot be read
     """
     try:
         import PyPDF2
@@ -520,15 +529,7 @@ def merge_pdfs(pdf_files: list[Union[str, Path]], output_file: Union[str, Path])
 
     # Add each PDF file to the merger
     for pdf_file in pdf_files:
-        pdf_file = Path(pdf_file)
-        if not pdf_file.exists():
-            logger.warning(f"PDF file not found: {pdf_file}")
-            continue
-
-        try:
-            merger.append(str(pdf_file))
-        except Exception as e:
-            logger.warning(f"Error adding PDF file {pdf_file}: {e}")
+        merger.append(str(pdf_file))
 
     # Write the merged PDF to the output file
     try:

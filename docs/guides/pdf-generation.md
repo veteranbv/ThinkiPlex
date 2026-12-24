@@ -18,14 +18,12 @@ The PDF generator combines all available course resources (excluding audio and v
 To generate a PDF for a course:
 
 ```bash
-python -m thinkiplex --course course-id --pdf
+python -m thinkiplex --generate-pdf --course course-id
 ```
 
-You can also generate a PDF directly:
+Without `--course`, a menu asks for the course.
 
-```bash
-python -m thinkiplex --pdf-only course-id
-```
+If a file cannot be read, for example because it is damaged or locked with a password, the PDF is made without it. The command then names the file with the reason and ends with exit code 1. Files of a type that cannot be converted are listed too, but are no error.
 
 ## PDF Structure
 
@@ -64,5 +62,5 @@ You can customize the PDF generation by modifying the following files:
 ## Limitations
 
 - Very large courses with many files may take time to process
-- While common file types are supported, custom or unusual formats may be skipped
+- While common file types are supported, custom or unusual formats are left out and listed at the end
 - Some complex formatting in original files may be simplified
