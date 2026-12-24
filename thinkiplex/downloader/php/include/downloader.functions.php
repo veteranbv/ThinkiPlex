@@ -547,13 +547,16 @@ function merge_presentation($slides, $merged_video_name)
             $video_name = filter_filename($res["position"]."-slide.mp4");
             array_push($temporary, $image_name, $audio_name, $video_name);
             downloadFileChunked("https:".$res["image_file_url"], $image_name);
+            // The slides are joined without encoding them again, so all need the same
+            // formats. H.264 needs an even width and height.
             // Single quotes aren't working in Windows.
-            $cmd = 'ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $audio_name .'" -c:a copy -r 1 -vcodec libx264 -shortest "'. $video_name . '" -hide_banner -loglevel error';
+            $encode = '-c:a aac -ar 44100 -ac 2 -r 1 -vcodec libx264 -pix_fmt yuv420p -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -shortest "'. $video_name . '" -hide_banner -loglevel error';
+            $cmd = 'ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $audio_name .'" '. $encode;
             if ($res["audio_file_url"] != null) {
                 downloadFileChunked("https:".$res["audio_file_url"], $audio_name);
             } else {
                 // If there is no audio file, then merge only image file with a null audio file of 5 seconds duration
-                $cmd = 'ffmpeg -r 1 -loop 1 -t 5 -y -i "'. $image_name .'" -f lavfi -i anullsrc -c:a aac -r 1 -vcodec libx264 -shortest "'. $video_name . '" -hide_banner -loglevel error';
+                $cmd = 'ffmpeg -r 1 -loop 1 -t 5 -y -i "'. $image_name .'" -f lavfi -i anullsrc '. $encode;
             }
             if ($failures === $before) {
                 $run($cmd);
