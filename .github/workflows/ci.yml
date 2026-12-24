@@ -170,6 +170,12 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: ruff check .
 
+      - name: Install ffmpeg for the slide tests
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+
       - name: Run unit tests and deterministic Hypothesis property tests
         if: needs.changes.outputs.code == 'true'
         env:

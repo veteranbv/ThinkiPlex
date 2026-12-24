@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -271,10 +273,8 @@ def test_tracking_file_that_cannot_be_saved_is_reported_and_left_alone(platform)
 
 
 @pytest.fixture
-def slides(platform, tmp_path):
+def slides(platform, ffmpeg, tmp_path):
     """A presentation with one slide, and the bytes of two real pictures."""
-    if shutil.which("ffmpeg") is None:
-        pytest.skip("needs ffmpeg")
     pictures = []
     for colour in ("red", "blue"):
         path = tmp_path / f"{colour}.png"
@@ -310,6 +310,52 @@ def test_presentation_is_done_once_and_rebuilt_when_updated(platform, slides):
     platform.routes[f"{FILES}/slide.png"] = (200, pictures[1])
     assert platform.run(MERGE="1")["updated_items"] == ["Presentation 1"]
     assert platform.files()[video] not in (b"", first[video])
+
+
+def seconds_with_sound(video: bytes, path: Path) -> str:
+    """One mark for each second of the video's clock: "#" with sound, "." without."""
+    path.write_bytes(video)
+    sound = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-af", "aresample=async=1:first_pts=0",
+         "-ac", "1", "-ar", "8000", "-f", "u8", "-"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    parts = (sound.stdout[at : at + 8000] for at in range(0, len(sound.stdout) - 4000, 8000))
+    return "".join("#" if max(part) - min(part) > 8 else "." for part in parts)
+
+
+def test_narration_is_kept_when_other_slides_are_silent(platform, slides, tmp_path):
+    item, _ = slides
+    speech = tmp_path / "speech.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=4", str(speech)], check=True)
+    platform.routes[f"{FILES}/speech.mp3"] = (200, speech.read_bytes())
+    answer = platform.routes[f"{API}/presentations/1"][1]
+    silent = answer["presentation_items"][0]
+    spoken = {**silent, "position": 2, "audio_file_url": f"//{FILES}/speech.mp3", "audio_file_name": "speech.mp3"}
+    answer["presentation_items"] = [silent, spoken, {**silent, "position": 3}]
+    assert platform.run(MERGE="1")["new_items"] == ["Presentation 1"], platform.output
+    video = platform.files()["1-presentation-1-merged.mp4"]
+    # 5 seconds of silence, 4 of speech, 5 of silence. A cut can be off by a moment.
+    assert re.fullmatch(r"\.{4,6}#{3,6}\.{3,6}", seconds_with_sound(video, tmp_path / "merged.mp4"))
+
+
+def test_photo_with_an_odd_height_becomes_a_video(platform, slides, tmp_path):
+    picture = tmp_path / "odd.jpg"
+    # Without rgb24, ffmpeg 6.1 makes the picture 62 high.
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x63,format=rgb24", "-frames:v", "1",
+         "-pix_fmt", "yuvj420p", str(picture)],
+        check=True,
+    )  # fmt: skip
+    size = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=width,height,pix_fmt", "-of", "csv=p=0", str(picture)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    assert size.stdout.strip() == "64,63,yuvj420p"
+    platform.routes[f"{FILES}/slide.jpg"] = (200, picture.read_bytes())
+    slide = platform.routes[f"{API}/presentations/1"][1]["presentation_items"][0]
+    slide.update(image_file_url=f"//{FILES}/slide.jpg", image_file_name="slide.jpg")
+    assert platform.run(MERGE="1")["new_items"] == ["Presentation 1"], platform.output
 
 
 def test_new_presentation_without_a_slide_keeps_only_the_document(platform, slides):
