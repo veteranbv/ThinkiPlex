@@ -8,7 +8,7 @@ stateful workflows: download resume / tracking-manifest durability / ephemeral
 
 - Every `<Spec>.tla` file has a matching `<Spec>.cfg` file with the same stem.
 - Specs extend only standard TLA+ modules (`Naturals`, `FiniteSets`) so they run
-  identically under pinned `tla2tools.jar` `v1.8.0` in CI and local TLC builds.
+  identically under pinned `tla2tools.jar` `v1.7.4` in CI and local TLC builds.
 - Deadlock checking stays enabled by default; valid terminal states use an
   explicit `Terminated` stutter action.
 - Each spec declares `\* @covers: <repo-relative-path>` header comments and
