@@ -431,9 +431,9 @@ The program ends with exit code 0 when everything was downloaded and is in Plex.
 | `--list-courses` | List available courses and exit |
 | `--run-downloader` | Force run the downloader even if disabled in config |
 | `--skip-downloader` | Skip running the downloader even if enabled in config |
-| `--run-php LINK` | Run the PHP downloader directly with the specified course link |
-| `--run-php-json FILE` | Run the PHP downloader directly with the specified JSON file |
-| `--run-docker` | Run the PHP downloader with Docker |
+| `--run-php LINK` | Run the PHP downloader directly with the specified course link, without Docker. Needs PHP with curl and mbstring |
+| `--run-php-json FILE` | Run the PHP downloader directly with the specified JSON file. The course must be in the config, because the file does not say which site it is from |
+| `--run-docker` | Run the PHP downloader with Docker, for the link in `--run-php` |
 | `--update-auth` | Update authentication data for a course |
 | `--client-date DATE` | Set the client date for the course |
 | `--cookie-data DATA` | Set the cookie data for the course |

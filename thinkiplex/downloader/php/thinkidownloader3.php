@@ -48,6 +48,10 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 	if (!isset($data["chapters"], $data["contents"])) {
 		fail("this file has no course: " . $argv[2]);
 	}
+	$p = parse_url((string) getenv('COURSE_LINK')); // The file does not say which site it is from.
+	if (empty($p["host"])) {
+		fail("the link of this course is not known");
+	}
 	$contentsdata = $data["contents"];
 	init_course($data);
 } else if(isset($argv[1])) {

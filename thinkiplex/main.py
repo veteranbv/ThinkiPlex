@@ -387,7 +387,7 @@ def main() -> int:
         return 0
 
     # Handle script options
-    if args.run_php:
+    if args.run_php and not args.run_docker:
         # Get authentication data from command line or prompt
         client_date = args.client_date
         cookie_data = args.cookie_data

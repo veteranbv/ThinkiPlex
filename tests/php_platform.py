@@ -53,6 +53,7 @@ class Platform:
         )  # fmt: skip
         self.routes: dict[str, tuple] = {}
         self.asked: list[str] = []
+        self.cookies: set[str] = set()
         self.half_sent = threading.Event()
         self.contents: list[dict] = []
         self.listener = socket.create_server(("127.0.0.1", 0))
@@ -74,7 +75,9 @@ class Platform:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.load_cert_chain(self.cert, self.key)
                 with context.wrap_socket(conn, server_side=True) as tls:
-                    self._answer(tls, host + _read_head(tls).split(" ")[1].split("?")[0])
+                    head = _read_head(tls)
+                    self.cookies |= {x[8:] for x in head.splitlines() if x.lower().startswith("cookie: ")}
+                    self._answer(tls, host + head.split(" ")[1].split("?")[0])
         except OSError:
             pass
 
