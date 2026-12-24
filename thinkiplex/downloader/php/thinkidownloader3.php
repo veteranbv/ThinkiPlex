@@ -1,6 +1,6 @@
 <?php
 set_time_limit(0);
-require("/app/scripts/config.php");
+require(__DIR__ . "/config.php");
 $pwd = getcwd(); // Current working directory is already the target directory
 $root_project_dir = $pwd;
 $revision = "Revision 6.4 ~ 27th November 2024";
@@ -29,18 +29,24 @@ ini_set('display_errors', 1);
 echo "THINKIFIC DOWNLOADER".PHP_EOL.$revision.PHP_EOL."Author : SumeetWeb ~ https://github.com/sumeetweb".PHP_EOL."Consider buying me a coffee at : https://www.ko-fi.com/sumeet".PHP_EOL."Want to download only selected videos? Thinki-Parser is available! : https://sumeetweb.github.io/Thinki-Parser/".PHP_EOL;
 echo "----------------------------------------------------------".PHP_EOL;
 echo "Working directory: " . $pwd . PHP_EOL;
-require("/app/scripts/include/file.functions.php");
-require("/app/scripts/include/downloader.functions.php");
-require("/app/scripts/include/wistia.downloader.php");
+require(__DIR__ . "/include/file.functions.php");
+require(__DIR__ . "/include/downloader.functions.php");
+require(__DIR__ . "/include/wistia.downloader.php");
+
+// Stop with an exit code that says so. die() with a text would end with 0.
+function fail($message) {
+	echo "Error: " . $message . PHP_EOL;
+	exit(1);
+}
 
 // Run.
 // If --json, then read from json file.
 // Else, download from url.
 if(in_array("--json", $argv) && isset($argv[2])) {
 	$json = file_get_contents($argv[2]);
-	$data = json_decode($json, true);
-	if ($data === null) {
-		die("Error: Invalid JSON file format".PHP_EOL);
+	$data = json_decode((string) $json, true);
+	if (!isset($data["chapters"], $data["contents"])) {
+		fail("this file has no course: " . $argv[2]);
 	}
 	$contentsdata = $data["contents"];
 	init_course($data);
@@ -51,6 +57,9 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 
 	// Extract the course ID
 	$p = parse_url($url);
+	if (empty($p["host"]) || empty($p["path"])) {
+		fail("this is not a link to a course: " . $url);
+	}
 	$path = explode("/", $p["path"]);
 	$course_id = end($path);
 
@@ -59,19 +68,11 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 	echo "Fetching course data from: " . $api_url . PHP_EOL;
 
 	// Get course data
-	$response = query($api_url);
-	if (empty($response)) {
-		die("Error: Failed to fetch course data. Please check your authentication credentials.".PHP_EOL);
-	}
-
-	// Parse response
-	$data = json_decode($response, true);
-	if ($data === null) {
-		die("Error: Invalid API response format".PHP_EOL);
-	}
-
-	if(isset($data["error"])) {
-		die("API Error: ".$data["error"].PHP_EOL);
+	$response = query($api_url, $status);
+	$data = json_decode((string) $response, true);
+	if ($status !== 200 || !isset($data["chapters"], $data["contents"], $data["course"]["slug"])) {
+		$reason = isset($data["error"]) ? json_encode($data["error"]) : "no course in the answer";
+		fail("the course site did not return the course (HTTP status " . $status . ", " . $reason . "). Is the cookie still valid?");
 	}
 
 	$contentsdata = $data["contents"];
@@ -82,15 +83,18 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 
 	// Save course data directly in the working directory
 	$course_id = $data["course"]["slug"];
-	file_put_contents($course_id.".json", $response);
+	if (file_put_contents($course_id.".json", $response) !== strlen($response)) {
+		fail("could not save " . $course_id . ".json");
+	}
 	echo "Saved course data to: ".$course_id.".json".PHP_EOL;
-
-	// Display download summary
-	display_download_summary();
 } else {
 	echo "Usage for using course url: php thinkidownloader3.php <course_url>".PHP_EOL;
 	echo "Usage for selective download: php thinkidownloader3.php --json <course.json>".PHP_EOL;
+	exit(1);
 }
+
+display_download_summary();
+exit(count($download_stats['failed_items']) > 0 ? 1 : 0);
 
 // Function to display download summary
 function display_download_summary() {

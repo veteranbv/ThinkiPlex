@@ -421,6 +421,8 @@ python -m thinkiplex --cleanup
 python -m thinkiplex --generate-pdf --course course-name
 ```
 
+The program ends with exit code 0 when everything was downloaded and is in Plex. It ends with 1 when something failed, for example because the cookie has expired or one lesson could not be downloaded. The other lessons are still placed, and the next run tries the missing ones again.
+
 ### Command-line Options
 
 | Option | Description |

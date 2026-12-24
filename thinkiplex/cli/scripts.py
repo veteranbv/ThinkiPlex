@@ -100,7 +100,6 @@ def run_php_downloader_docker(
     cookie_data: str = "",
     video_quality: str = "720p",
     course_link: str = "",
-    check_updates_only: bool = False,
     course_name: str = "",
 ) -> bool:
     """
@@ -111,19 +110,12 @@ def run_php_downloader_docker(
         cookie_data: Cookie data for authentication
         video_quality: Video quality to download
         course_link: URL of the course to download
-        check_updates_only: Whether to only check for updates without downloading
         course_name: Name of the course folder
 
     Returns:
         True if successful, False otherwise
     """
     logger.info("Running PHP downloader with Docker...")
-
-    if check_updates_only:
-        logger.warning("The check_updates_only flag is not directly supported by the PHP script.")
-        logger.warning(
-            "The Docker container will download all content, but we'll treat it as an update check."
-        )
 
     # Get the base directory
     base_dir = Path.cwd()
@@ -174,12 +166,11 @@ def run_php_downloader_docker(
         env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
-        env["CHECK_UPDATES_ONLY"] = str(check_updates_only).lower()
         env["COURSE_NAME"] = safe_course_name
         env["TARGET_DIR"] = str(course_data_dir)
 
         # Run docker compose with environment variables
-        cmd = ["docker", "compose", "-f", "compose.yaml", "up"]
+        cmd = ["docker", "compose", "-f", "compose.yaml", "up", "--exit-code-from", "thinkidownloader"]
 
         logger.info(f"Running Docker command from directory: {os.getcwd()}")
         logger.info(f"Command: {' '.join(cmd)}")
@@ -190,16 +181,10 @@ def run_php_downloader_docker(
 
         subprocess.run(cmd, check=True, env=env)
 
-        if check_updates_only:
-            logger.info("Docker update check completed successfully")
-        else:
-            logger.info("Docker download completed successfully")
+        logger.info("Docker download completed successfully")
         return True
     except subprocess.CalledProcessError as e:
-        if check_updates_only:
-            logger.error(f"Error running Docker update check: {e}")
-        else:
-            logger.error(f"Error running Docker: {e}")
+        logger.error(f"Error running Docker: {e}")
         return False
     except Exception as e:
         logger.error(f"Unexpected error running Docker: {e}")
@@ -287,7 +272,7 @@ def run_php_downloader_docker_selective(
         env["JSON_FILE"] = str(json_path.absolute())
 
         # Run docker compose with environment variables
-        cmd = ["docker", "compose", "-f", "compose.selective.yaml", "up"]
+        cmd = ["docker", "compose", "-f", "compose.selective.yaml", "up", "--exit-code-from", "thinkidownloader"]
 
         logger.info(f"Running Docker command from directory: {os.getcwd()}")
         logger.info(f"Command: {' '.join(cmd)}")

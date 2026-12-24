@@ -14,10 +14,9 @@ services:
       - COOKIE_DATA=${COOKIE_DATA}
       - VIDEO_DOWNLOAD_QUALITY=${VIDEO_DOWNLOAD_QUALITY}
       - COURSE_NAME=${COURSE_NAME}
-      - CHECK_UPDATES_ONLY=${CHECK_UPDATES_ONLY}
       - TARGET_DIR=${TARGET_DIR:-/app/data}
     volumes:
       - .:/app/scripts
       - ${TARGET_DIR:-/app/data}:${TARGET_DIR:-/app/data}
-    command: >
-      sh -c "php /app/scripts/thinkidownloader3.php ${COURSE_LINK}"
+    # No shell, because it would read an "&" in the link as the end of the command.
+    command: ["php", "/app/scripts/thinkidownloader3.php", "${COURSE_LINK}"]
