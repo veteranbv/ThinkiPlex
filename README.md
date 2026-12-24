@@ -1,7 +1,7 @@
 # ThinkiPlex
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Python Version](https://img.shields.io/badge/python-3.6%2B-blue)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 
 A comprehensive tool for downloading and organizing Thinkific courses for Plex media server. ThinkiPlex combines the power of the Thinki-Downloader PHP script with Python-based organization tools to create a seamless workflow for managing your Thinkific courses in Plex.
 
@@ -51,7 +51,7 @@ The following content types are currently supported:
 
 ### Prerequisites
 
-- Python 3.8 or higher
+- Python 3.9 or higher
 - Docker (optional, but recommended for the PHP downloader)
 - ffmpeg (required for media processing)
 - AssemblyAI API key (for transcription)
@@ -62,8 +62,8 @@ The following content types are currently supported:
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/yourusername/thinkiplex.git
-   cd thinkiplex
+   git clone https://github.com/veteranbv/ThinkiPlex.git
+   cd ThinkiPlex
    ```
 
 2. Create a virtual environment (recommended):
@@ -78,23 +78,17 @@ The following content types are currently supported:
    venv\Scripts\activate
    ```
 
-3. Install the required dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. Install the package in development mode:
+3. Install the package and what it needs:
 
    ```bash
    pip install -e .
    ```
 
-5. Set up API keys:
+4. Set up API keys (only needed for transcription and AI summaries):
 
    ```bash
    # Copy the sample .env file
-   cp config/.env.sample config/.env
+   cp config/.env.example config/.env
 
    # Edit the .env file with your API keys
    nano config/.env  # or use any editor

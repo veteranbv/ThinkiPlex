@@ -1,6 +1,1 @@
 -e .
-pypdf>=5.0.0
-markdown>=3.4.0
-weasyprint>=59.0
-beautifulsoup4>=4.12.0
-html2text>=2020.1.16
