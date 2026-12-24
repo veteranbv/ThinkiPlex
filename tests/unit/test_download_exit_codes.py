@@ -198,9 +198,9 @@ class Program:
         return sorted(path.name for path in self.course.glob("downloads/*/*/*.pdf"))
 
     def run(
-        self, *options: str, container_exit=0, others=None, name="demo", typed="", **config
+        self, *options: str, container_exit=0, others=None, name="demo", typed="", shared=None, **config
     ) -> int:
-        """Run the program. `typed` answers the questions of its menu."""
+        """Run the program. `typed` answers the questions of its menu, `shared` is for all courses."""
         file = self.base / "config/thinkiplex.yaml"
         file.parent.mkdir(exist_ok=True)
         course = {
@@ -211,7 +211,9 @@ class Program:
             **config,
         }
         file.write_text(
-            json.dumps({"global": {"base_dir": "."}, "courses": {name: course, **(others or {})}})
+            json.dumps(
+                {"global": {"base_dir": ".", **(shared or {})}, "courses": {name: course, **(others or {})}}
+            )
         )
         done = subprocess.run(
             [sys.executable, "-c", START, *(options if typed or "--cookie-data" in options else ("--course", "demo", *options))],

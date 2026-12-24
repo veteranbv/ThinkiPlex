@@ -4,7 +4,7 @@
 $clientdate = getenv('CLIENT_DATE');
 $cookiedata = getenv('COOKIE_DATA');
 $video_download_quality = getenv('VIDEO_DOWNLOAD_QUALITY');
-$FFMPEG_PRESENTATION_MERGE_FLAG = true;
+$FFMPEG_PRESENTATION_MERGE_FLAG = getenv('FFMPEG_PRESENTATION_MERGE') !== 'false';
 $msg = '';
 
 if($cookiedata == '' || $clientdate == '')

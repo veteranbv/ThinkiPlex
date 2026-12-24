@@ -325,7 +325,7 @@ global:
   extract_audio: true
   audio_quality: 0  # 0 (best) to 9 (worst)
   audio_format: "mp3"  # Options: mp3, aac, flac, ogg
-  ffmpeg_presentation_merge: true  # Whether to merge audio and video files of presentations
+  ffmpeg_presentation_merge: true  # Whether to make a video from the slides and sound of a presentation
 ```
 
 ### Claude AI Configuration
@@ -381,7 +381,6 @@ courses:
     audio_format: "mp3"  # Override global setting
     client_date: ""  # Date header from network request
     cookie_data: ""  # Cookie data from network request
-    video_download_quality: "720p"  # Options: Original File, 1080p, 720p, 540p, 360p, 224p
 ```
 
 ### Episodes in Plex

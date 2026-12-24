@@ -17,7 +17,7 @@ import inquirer
 from dotenv import load_dotenv
 
 from .pdf import PDFGenerator
-from .utils.config import Config
+from .utils.config import Config, download_quality
 from .utils.paths import extract_course_slug
 from .utils.redaction import redact_secret
 
@@ -68,6 +68,10 @@ Examples:
     )
 
     # Main options
+    parser.add_argument(
+        "--setup", action="store_true", help="Run the setup wizard to add or edit a course"
+    )
+
     parser.add_argument(
         "--course", help="Name of the course to process (if not specified, will prompt)"
     )
@@ -294,37 +298,7 @@ def main() -> int:
     # Leave like Ctrl+C does, so a running ffmpeg is stopped and its file removed
     signal.signal(signal.SIGTERM, _stop)
 
-    # Create the argument parser
-    parser = create_parser()
-
-    # If no arguments are provided, show interactive menu by setting no course
-    if len(sys.argv) == 1:
-        args = argparse.Namespace(
-            course=None,
-            list_courses=False,
-            generate_pdf=False,
-            run_downloader=False,
-            skip_downloader=False,
-            run_php=None,
-            run_php_json=None,
-            run_docker=False,
-            update_auth=False,
-            client_date=None,
-            cookie_data=None,
-            cleanup=False,
-            skip_organize=False,
-            extract_audio=False,
-            skip_audio=False,
-            verbose=False,
-            log_file=None,
-            transcribe=False,
-            claude_model=None,
-            no_diarization=False,
-            prompt_type="comprehensive",
-            reprocess_summaries=False,
-        )
-    else:
-        args = parser.parse_args()
+    args = create_parser().parse_args()  # Without a course it shows the menu.
 
     # Set up logging
     if args.verbose:
@@ -362,6 +336,10 @@ def main() -> int:
         logger.error(f"Error importing required modules: {e}")
         logger.error("Please make sure all dependencies are installed.")
         return 1
+
+    if args.setup:
+        setup_wizard()
+        return 0
 
     # Handle authentication update
     if args.update_auth:
@@ -715,7 +693,6 @@ def main() -> int:
     # Get authentication data from course configuration
     client_date = course_config.get("client_date", "")
     cookie_data = course_config.get("cookie_data", "")
-    video_download_quality = course_config.get("video_download_quality", "720p")
 
     # Check if authentication data is available
     if not client_date or not cookie_data:
@@ -731,7 +708,7 @@ def main() -> int:
         downloaded = run_php_downloader_docker(
             client_date=client_date,
             cookie_data=cookie_data,
-            video_quality=video_download_quality,
+            video_quality=download_quality(course_config),
             course_link=course_link,
             course_name=course_name,
         )
