@@ -69,7 +69,7 @@ def select_course_interactive(config_path=None):
             ),
         ]
         answers = inquirer.prompt(questions)
-        return answers["course"]
+        return answers["course"] if answers else None  # None after Ctrl+C
     except ImportError:
         # Fall back to simple console input if inquirer is not available
         print("Available courses:")

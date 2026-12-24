@@ -343,6 +343,10 @@ def main() -> int:
 
     # Handle authentication update
     if args.update_auth:
+        if not args.client_date and not args.cookie_data:
+            logger.error("Nothing to update. Give --client-date, --cookie-data or both.")
+            return 1
+
         if not args.course:
             # If no course specified, prompt the user to select one
             course_name = select_course_interactive()
@@ -360,14 +364,15 @@ def main() -> int:
             logger.error(f"Course '{course_name}' not found in configuration.")
             return 1
 
-        # Update client date if provided
+        # Update client date if provided. The name can have a dot, so config.set() cannot find it.
+        course = config.get_courses()[course_name]
         if args.client_date:
-            config.set(f"courses.{course_name}.client_date", args.client_date)
+            course["client_date"] = args.client_date
             logger.info(f"Updated client date for course '{course_name}'.")
 
         # Update cookie data if provided
         if args.cookie_data:
-            config.set(f"courses.{course_name}.cookie_data", args.cookie_data)
+            course["cookie_data"] = args.cookie_data
             logger.info(f"Updated cookie data for course '{course_name}'.")
 
         # Save the configuration
@@ -601,11 +606,12 @@ def main() -> int:
             cookie_data = input(f"Cookie data [{display_cookie_data}]: ")
 
             # Update values if provided
+            course = config.get_courses()[selected_course]
             if client_date:
-                config.set(f"courses.{selected_course}.client_date", client_date)
+                course["client_date"] = client_date
 
             if cookie_data:
-                config.set(f"courses.{selected_course}.cookie_data", cookie_data)
+                course["cookie_data"] = cookie_data
 
             # Save the configuration
             config.save()
