@@ -8,6 +8,7 @@ import argparse
 import logging
 import os
 import re
+import signal
 import sys
 from pathlib import Path
 from typing import List, Optional, cast
@@ -272,8 +273,16 @@ def get_available_courses() -> List[str]:
         return []
 
 
+def _stop(signum: int, _frame: object) -> None:
+    signal.signal(signum, signal.SIG_IGN)  # Let the cleanup finish.
+    sys.exit(128 + signum)
+
+
 def main() -> int:
     """Main entry point for the CLI."""
+    # Leave like Ctrl+C does, so a running ffmpeg is stopped and its file removed
+    signal.signal(signal.SIGTERM, _stop)
+
     # Create the argument parser
     parser = create_parser()
 
@@ -741,107 +750,32 @@ def main() -> int:
             logger.warning("Docker update check failed.")
             logger.warning("Continuing with existing course data.")
 
-    # Organize the course content if not skipped
-    if not args.skip_organize:
+    # Put the course into Plex
+    videos = not args.skip_organize
+    audio = (
+        args.extract_audio or course_config.get("extract_audio", False)
+    ) and not args.skip_audio
+    in_plex = True
+    if videos or audio:
         logger.info("Organizing course content...")
+        from thinkiplex.downloader.php_wrapper import PHPDownloader
+        from thinkiplex.organizer import extract_course_audio
 
-        # Import the organizer module
-        try:
-            # We'll implement this function in the organizer module
-            # Get the course data
-            from thinkiplex.downloader.php_wrapper import PHPDownloader
-            from thinkiplex.organizer.main import organize_course
-
-            php_downloader = PHPDownloader(base_dir=Path.cwd())
-            course_data = php_downloader.get_course_data(course_name)
-            if not course_data:
-                logger.error(f"No course data found for {course_name}.")
-                return 1
-
-            # Set up the paths
-            source_dir = Path("data/courses") / course_name / "downloads"
-            plex_dir = Path("data/courses") / course_name / "plex"
-
-            # Create the Plex directory if it doesn't exist
-            os.makedirs(plex_dir, exist_ok=True)
-
-            # Organize the course
-            organize_course(
-                source_dir=source_dir,
-                plex_dir=plex_dir,
-                course_data=course_data,
-                show_name=course_config.get("show_name", course_name),
-                season=course_config.get("season", "01"),
-                extract_audio=course_config.get("extract_audio", True),
-                audio_quality=course_config.get("audio_quality", 0),
-                audio_format=course_config.get("audio_format", "mp3"),
-            )
-
-            logger.info("Course organization completed successfully.")
-        except ImportError:
-            logger.error("Organizer module not found.")
+        if videos and not PHPDownloader(base_dir=base_dir).get_course_data(course_name):
+            logger.error(f"No course data found for {course_name}.")
             return 1
-
-    # Extract audio if enabled
-    extract_audio = course_config.get("extract_audio", False)
-    if args.extract_audio:
-        extract_audio = True
-    if args.skip_audio:
-        extract_audio = False
-
-    if extract_audio:
-        logger.info("Extracting audio from video files...")
-
-        # Import the audio extraction module
-        try:
-            from thinkiplex.organizer import extract_course_audio
-
-            # Extract audio
-            result = extract_course_audio(
-                course_name=course_name,
-                base_dir=base_dir,
-                show_name=course_config.get("show_name"),
-                season=course_config.get("season", "01"),
-                audio_quality=course_config.get("audio_quality", 0),
-                audio_format=course_config.get("audio_format", "mp3"),
-            )
-
-            # Consider it a success even if no files were processed
-            # This prevents the script from failing when there are no video files
-            if isinstance(result, bool) and not result:
-                logger.warning(
-                    "No audio files were extracted. This may be normal if there are no video files."
-                )
-            else:
-                logger.info("Audio extraction completed successfully.")
-
-        except Exception as e:
-            logger.error(f"Error extracting audio: {e}")
-            logger.warning("Continuing despite audio extraction failure.")
-
-    # Handle audio extraction
-    if args.extract_audio or course_config.get("extract_audio", False):
-        logger.info("Extracting audio from videos...")
-
-        try:
-            from thinkiplex.organizer import extract_course_audio
-
-            success = extract_course_audio(
-                course_name=course_name,
-                base_dir=base_dir,
-                show_name=course_config.get("show_name"),
-                season=course_config.get("season", "01"),
-                audio_quality=course_config.get("audio_quality", 0),
-                audio_format=course_config.get("audio_format", "mp3"),
-            )
-
-            if success:
-                logger.info("Audio extraction completed successfully.")
-            else:
-                logger.error("Audio extraction failed.")
-        except Exception as e:
-            logger.error(f"Error extracting audio: {e}")
-            logger.warning("Continuing despite audio extraction failure.")
+        in_plex = extract_course_audio(
+            course_name=course_name,
+            base_dir=base_dir,
+            show_name=course_config.get("show_name"),
+            season=course_config.get("season", "01"),
+            audio_quality=course_config.get("audio_quality", 0),
+            audio_format=course_config.get("audio_format", "mp3"),
+            videos=videos,
+            audio=audio,
+        )
+        if not in_plex:
+            logger.error("Not everything is in Plex. The errors above say what is missing.")
 
     # Generate transcriptions and AI summaries if requested
     if args.transcribe:
@@ -872,7 +806,7 @@ def main() -> int:
             return 1
 
     logger.info(f"Processing of course {course_name} completed.")
-    return 0
+    return 0 if in_plex else 1
 
 
 def interactive_menu_transcription() -> None:

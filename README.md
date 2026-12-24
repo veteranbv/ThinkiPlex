@@ -384,6 +384,10 @@ courses:
     video_download_quality: "720p"  # Options: Original File, 1080p, 720p, 540p, 360p, 224p
 ```
 
+### Episodes in Plex
+
+Every video of a course becomes an episode of `show_name`, in course order. Its number and title are kept in `downloads/.episode_numbers`, so a lesson that is added later gets the next free number and nothing in Plex moves. To number a course in order again, delete that file and the course's `Season` folders under `plex/`, then run ThinkiPlex once more.
+
 ## Usage
 
 ### Basic Commands
