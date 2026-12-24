@@ -4,16 +4,18 @@ Audio Extraction Module
 This module provides functionality for extracting audio from video files.
 """
 
+import contextlib
+import json
 import logging
 import os
 import re
 import subprocess
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from thinkiplex.downloader.php_wrapper import PHPDownloader
 from thinkiplex.utils import Config
 from thinkiplex.utils.paths import (
     apply_media_permissions,
@@ -24,6 +26,19 @@ from thinkiplex.utils.paths import (
 )
 
 logger = logging.getLogger(__name__)
+
+VIDEO_EXTENSIONS = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v")
+EPISODE_NUMBERS = ".episode_numbers"  # In the downloads folder.
+STAGED_PREFIX = ".thinkiplex.tmp-"
+
+
+class Episode(NamedTuple):
+    """A video of a course and its place in Plex."""
+
+    number: str
+    title: str
+    video: Path
+    folder: str  # Relative to the downloads folder.
 
 
 def extract_episode_number(directory_name: str) -> str:
@@ -71,43 +86,148 @@ def extract_title(directory_name: str) -> str:
     return title
 
 
-def find_video_file(directory: Path) -> Optional[Path]:
+def _course_order(path: Path) -> List[Tuple[int, str]]:
+    """Sort key that puts folder 10 after folder 2."""
+    numbers = [(re.match(r"\d+", part), part) for part in path.parts]
+    return [(int(number.group()) if number else 0, part) for number, part in numbers]
+
+
+def find_video_files(chapter: Path) -> List[Path]:
     """
-    Find a video file in a directory.
+    Find the videos of a chapter, in course order.
 
-    Args:
-        directory: Directory to search
-
-    Returns:
-        Path to the video file or None if not found
+    Leaves out unfinished downloads, which are hidden, and the single slides an
+    older version could leave beside the video of a whole presentation.
     """
-    # Define common video extensions
-    video_extensions = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
+    found = []
+    for root, folders, files in os.walk(chapter):
+        folders[:] = [folder for folder in folders if not folder.startswith(".")]
+        videos = [
+            file
+            for file in files
+            if file.lower().endswith(VIDEO_EXTENSIONS)
+            and not file.startswith(".")
+            and ".temp_" not in file
+        ]
+        whole = [file for file in videos if not re.fullmatch(r"\d+-slide\.mp4", file)]
+        if videos and not whole:
+            logger.warning(f"Not in Plex, because it has only single slides: {root}")
+        found += [Path(root) / file for file in whole]
+    return sorted(found, key=lambda video: _course_order(video.relative_to(chapter)))
 
-    # First try to find in paths that might contain lesson videos
-    priority_patterns = ["playback-lesson", "watch", "video", "playback"]
 
-    # Look in priority directories first
-    for root, _, files in os.walk(directory):
-        # Check if this directory matches any priority patterns
-        if any(pattern in root.lower() for pattern in priority_patterns):
-            for file in sorted(files):
-                if file.startswith(".") or ".temp_" in file:
-                    continue
-                file_ext = os.path.splitext(file)[1].lower()
-                if file_ext in video_extensions:
-                    return Path(root) / file
+def _load_episode_numbers(file: Path) -> Dict[str, Any]:
+    try:
+        saved = json.loads(file.read_text(encoding="utf-8"))
+        return {
+            video: {"number": int(entry["number"]), "title": str(entry["title"])}
+            for video, entry in saved.items()
+        }
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(f"Numbering the episodes again, because {file} is damaged: {e!r}")
+        return {}
 
-    # If not found in priority directories, search the entire directory
-    for root, _, files in os.walk(directory):
-        for file in sorted(files):
-            if file.startswith(".") or ".temp_" in file:
-                continue
-            file_ext = os.path.splitext(file)[1].lower()
-            if file_ext in video_extensions:
-                return Path(root) / file
 
-    return None
+def find_episodes(course_dir: Path) -> List[Episode]:
+    """
+    Find every video of a course and give it an episode number and a title.
+
+    Both are kept in a file, so a lesson that is added later gets the next free
+    number and the episodes that are in Plex already stay what they are.
+    """
+    numbers_file = course_dir / EPISODE_NUMBERS
+    saved = _load_episode_numbers(numbers_file)
+    known = len(saved)
+    chapters = [d for d in course_dir.iterdir() if d.name[0].isdigit() and d.is_dir()]
+    episodes = []
+    for chapter in sorted(chapters, key=lambda d: _course_order(d.relative_to(course_dir))):
+        videos = find_video_files(chapter)
+        folders = [video.parent for video in videos]
+        for video in videos:
+            key = video.relative_to(course_dir).as_posix()
+            if key not in saved:
+                title = extract_title(chapter.name)
+                if len(videos) > 1:
+                    alone = video.parent != chapter and folders.count(video.parent) == 1
+                    title += " - " + extract_title(video.parent.name if alone else video.stem)
+                number = max((e["number"] for e in saved.values()), default=0) + 1
+                saved[key] = {"number": number, "title": title}
+            episodes.append(
+                Episode(
+                    number=f"{saved[key]['number']:02d}",
+                    title=saved[key]["title"],
+                    video=video,
+                    folder=video.parent.relative_to(course_dir).as_posix(),
+                )
+            )
+    if len(saved) > known:
+        staged = numbers_file.with_name(f"{STAGED_PREFIX}numbers")
+        staged.write_text(json.dumps(saved, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(staged, numbers_file)
+    return sorted(episodes, key=lambda episode: int(episode.number))
+
+
+def describe_episode(
+    episode: Episode, show_name: str, session_types: Dict[str, Dict[str, str]]
+) -> str:
+    """Describe an episode by the first configured session type that matches its folder."""
+    title, ep_num, folder = episode.title, episode.number, episode.folder.lower()
+    for session_key, session_info in session_types.items():
+        if session_key not in folder:
+            continue
+        default = (
+            f"{session_key.replace('-', ' ').title()} focusing on {title}. "
+            f"Part of the {show_name} course."
+        )
+        if "pattern" not in session_info:
+            return session_info.get("template", default)
+        match = re.search(session_info["pattern"], folder)
+        if not match or "template" not in session_info:
+            return session_info.get("default_template", default)
+        names = {"title": title, "show_name": show_name, "ep_num": ep_num}
+        try:
+            # Try positional formatting first
+            return session_info["template"].format(match.group(1), **names)
+        except (IndexError, KeyError):
+            return session_info["template"].format(session_num=match.group(1), **names)
+    return f"Episode {ep_num} of the {show_name} course."
+
+
+def _is_current(output: Path, video: Path) -> bool:
+    """Whether the sound of this video was extracted already."""
+    if not output.exists() or output.stat().st_size == 0:
+        return False
+    return output.stat().st_mtime >= video.stat().st_mtime
+
+
+def _has_no_sound(error: subprocess.CalledProcessError) -> bool:
+    return b"does not contain any stream" in (error.stderr or b"")
+
+
+def _remove_abandoned(folder: Path) -> None:
+    """Remove what a crash left. A file that changed in the last day may be in use."""
+    for path in folder.glob(f"{STAGED_PREFIX}*"):
+        with contextlib.suppress(OSError):
+            if time.time() - path.stat().st_mtime > 24 * 60 * 60:
+                path.unlink()
+
+
+def _report_unknown_episodes(output_dir: Path, season: str, expected: Set[str]) -> None:
+    """Name the episodes that belong to no video. They are the user's to delete."""
+    unknown = sorted(
+        path.name
+        for path in output_dir.iterdir()
+        if re.search(rf"\bs{re.escape(season)}e\d+\b", path.name)
+        and not path.name.startswith(".")
+        and path.name not in expected
+    )
+    if unknown:
+        logger.warning(
+            f"These files in {output_dir} belong to no video of the course, for example because "
+            f"an older version made them. Delete them if you do not need them: {', '.join(unknown)}"
+        )
 
 
 def extract_audio_to_original_directory(
@@ -134,20 +254,20 @@ def extract_audio_to_original_directory(
     # Create audio directory next to the video file
     audio_dir = video_file.parent.parent / "audio"
     os.makedirs(audio_dir, exist_ok=True)
+    _remove_abandoned(audio_dir)
 
     # Create output filename with the same name as the video file
     safe_format = sanitize_path_component(audio_format, fallback="mp3")
     output_filename = sanitize_filename(f"{video_file.stem}.{safe_format}")
     output_file = resolve_within(audio_dir, output_filename)
 
-    # Skip if a non-empty audio file already exists
-    if output_file.exists() and output_file.stat().st_size > 0:
+    if _is_current(output_file, video_file):
         logger.info(f"Audio file already exists: {output_file}")
         return output_file
 
     fd, staged_name = tempfile.mkstemp(
         dir=audio_dir,
-        prefix=".thinkiplex.tmp-",
+        prefix=STAGED_PREFIX,
         suffix=f".{safe_format}",
     )
     os.close(fd)
@@ -176,6 +296,8 @@ def extract_audio_to_original_directory(
         logger.info(f"Audio extraction complete: {output_file}")
         return output_file
     except subprocess.CalledProcessError as e:
+        if _has_no_sound(e):
+            return None
         logger.error(f"Error extracting audio: {e}")
         if e.stderr:
             logger.error(f"ffmpeg stderr: {e.stderr.decode(errors='replace')}")
@@ -199,8 +321,8 @@ def extract_audio(
     audio_quality: int = 0,
     audio_format: str = "mp3",
     metadata: Optional[Dict[str, str]] = None,
-    chapter_titles: Optional[Dict[str, str]] = None,
     session_types: Optional[Dict[str, Dict[str, str]]] = None,
+    episodes: Optional[List[Episode]] = None,
 ) -> List[str]:
     """
     Extract audio from video files in a course directory.
@@ -213,11 +335,11 @@ def extract_audio(
         audio_quality: Audio quality (0-9, where 0 is best)
         audio_format: Audio format (mp3, aac, flac, ogg)
         metadata: Additional metadata to add to the audio files
-        chapter_titles: Mapping of chapter IDs to titles
         session_types: Dictionary of session type patterns and their description templates
+        episodes: The videos to process (default: every video of the course)
 
     Returns:
-        List of processed files
+        List of processed files, with the video itself where there is no sound to extract
     """
     logger.info(f"Extracting audio from {course_dir} to {output_dir}")
 
@@ -226,59 +348,24 @@ def extract_audio(
 
     processed_files = []
 
-    # Get all numbered directories and sort them
-    numbered_dirs = []
-    for item in os.listdir(course_dir):
-        if not item[0].isdigit():
-            continue
-
-        dir_num_match = re.search(r"^(\d+)", item)
-        if dir_num_match:
-            dir_num = int(dir_num_match.group(1))
-            numbered_dirs.append((dir_num, item))
-
-    # Sort directories by number
-    numbered_dirs.sort()
-
-    # Filter to only include directories with video files
-    video_dirs = []
-    for dir_num, dir_name in numbered_dirs:
-        dir_path = course_dir / dir_name
-        if not dir_path.is_dir():
-            continue
-
-        video_file = find_video_file(dir_path)
-        if video_file:
-            video_dirs.append((dir_num, dir_name))
-            # Also extract audio to the original directory with the same name
-            extract_audio_to_original_directory(
-                video_file=video_file,
-                audio_quality=audio_quality,
-                audio_format=audio_format,
-            )
-
     # Default session type patterns if none provided
     if session_types is None:
         session_types = {}
 
-    # Process each directory with video files, assigning sequential episode numbers starting from 01
-    for i, (_, dir_name) in enumerate(video_dirs):
-        # Assign sequential episode number starting from 1
-        ep_num = f"{i + 1:02d}"  # Format as two digits with leading zero
+    _remove_abandoned(output_dir)
+    expected = set()
+    chapters = set()
+    for episode in find_episodes(course_dir) if episodes is None else episodes:
+        ep_num, title, video_file = episode.number, episode.title, episode.video
 
-        dir_path = course_dir / dir_name
-        video_file = find_video_file(dir_path)
-
-        if not video_file:
-            logger.warning(f"No video file found in {dir_path}")
-            continue
-
-        # Extract title from directory name
-        title = extract_title(dir_name)
-
-        # If we have chapter titles, try to find a better title
-        if chapter_titles and ep_num in chapter_titles:
-            title = chapter_titles[ep_num]
+        # The transcription takes one sound file per chapter, from the first video with sound
+        chapter = Path(episode.folder).parts[0]
+        if chapter not in chapters and extract_audio_to_original_directory(
+            video_file=video_file,
+            audio_quality=audio_quality,
+            audio_format=audio_format,
+        ):
+            chapters.add(chapter)
 
         logger.info(f"Processing {title}")
 
@@ -292,53 +379,14 @@ def extract_audio(
             extension=f".{safe_format}",
         )
         output_file = resolve_within(output_dir, output_filename)
+        expected.add(output_file.name)
 
-        # Skip if a non-empty file already exists
-        if output_file.exists() and output_file.stat().st_size > 0:
+        if _is_current(output_file, video_file):
             logger.info(f"Skipping {title} (already exists)")
             processed_files.append(str(output_file))
             continue
 
-        # Generate a description based on the title and directory name
-        description = f"Episode {ep_num} of the {show_name} course."
-
-        # Apply session type detection based on configured patterns
-        dir_name_lower = dir_name.lower()
-
-        # Try to match session type patterns
-        for session_key, session_info in session_types.items():
-            if session_key in dir_name_lower:
-                # Try to extract session number if pattern provided
-                if "pattern" in session_info:
-                    match = re.search(session_info["pattern"], dir_name_lower)
-                    if match and "template" in session_info:
-                        # If found a number, format it into the template
-                        try:
-                            # Try positional formatting first
-                            description = session_info["template"].format(
-                                match.group(1), title=title, show_name=show_name, ep_num=ep_num
-                            )
-                        except (IndexError, KeyError):
-                            # Fall back to keyword formatting
-                            description = session_info["template"].format(
-                                title=title,
-                                show_name=show_name,
-                                session_num=match.group(1),
-                                ep_num=ep_num,
-                            )
-                    else:
-                        # Use default template if no match found
-                        description = session_info.get(
-                            "default_template",
-                            f"{session_key.replace('-', ' ').title()} focusing on {title}. Part of the {show_name} course.",
-                        )
-                else:
-                    # No pattern defined, use simple template
-                    description = session_info.get(
-                        "template",
-                        f"{session_key.replace('-', ' ').title()} focusing on {title}. Part of the {show_name} course.",
-                    )
-                break
+        description = describe_episode(episode, show_name, session_types)
 
         # Build metadata arguments
         metadata_args = [
@@ -368,7 +416,7 @@ def extract_audio(
         # Stage ffmpeg output to a unique sibling temp file before atomic swap
         fd, staged_name = tempfile.mkstemp(
             dir=output_dir,
-            prefix=".thinkiplex.tmp-",
+            prefix=STAGED_PREFIX,
             suffix=f".{safe_format}",
         )
         os.close(fd)
@@ -401,6 +449,10 @@ def extract_audio(
             logger.info(f"Processed {title}")
             processed_files.append(str(output_file))
         except subprocess.CalledProcessError as e:
+            if _has_no_sound(e):
+                logger.info(f"No audiobook, because this video has no sound: {video_file}")
+                processed_files.append(str(video_file))
+                continue
             logger.error(f"Error processing {title}: {e}")
             if e.stderr:
                 logger.error(f"ffmpeg stderr: {e.stderr.decode(errors='replace')}")
@@ -413,6 +465,7 @@ def extract_audio(
                 except OSError:
                     pass
 
+    _report_unknown_episodes(output_dir, season, expected)
     return processed_files
 
 
@@ -423,9 +476,11 @@ def extract_course_audio(
     season: str = "01",
     audio_quality: int = 0,
     audio_format: str = "mp3",
+    videos: bool = True,
+    audio: bool = True,
 ) -> bool:
     """
-    Extract audio from a course.
+    Put a course into Plex: its videos, and their sound as an audiobook.
 
     Args:
         course_name: Name of the course
@@ -434,19 +489,17 @@ def extract_course_audio(
         season: Season number
         audio_quality: Audio quality (0-9, where 0 is best)
         audio_format: Audio format (mp3, aac, flac, ogg)
+        videos: Whether to put the videos into Plex
+        audio: Whether to extract the sound
 
     Returns:
-        True if successful, False otherwise
+        True if everything the course has is in Plex, False otherwise
     """
-    # Get course data to extract chapter titles
-    course_data = {}
     config = None
     try:
         config = Config(str(base_dir / "config" / "thinkiplex.yaml"))
-        downloader = PHPDownloader(base_dir, config=config)
-        course_data = downloader.get_course_data(course_name)
     except Exception as e:
-        logger.warning(f"Failed to get course data: {e}")
+        logger.warning(f"Failed to load the configuration: {e}")
 
     # Read session types from config if available
     session_types = None
@@ -466,28 +519,6 @@ def extract_course_audio(
         # Default empty session types if not defined in config
         session_types = {}
         logger.info("No session types found in configuration")
-
-    # Extract chapter titles from course data
-    chapter_titles = {}
-    if course_data and "chapters" in course_data:
-        for chapter in course_data.get("chapters", []):
-            chapter_id = chapter.get("id", "")
-            chapter_title = chapter.get("title", "")
-            if chapter_id and chapter_title:
-                chapter_titles[chapter_id] = chapter_title
-
-    # If we have episodes in the course data, create a mapping of episode numbers to titles
-    episode_titles = {}
-    if course_data and "chapters" in course_data:
-        episode_index = 1
-        for chapter in course_data.get("chapters", []):
-            for episode in chapter.get("episodes", []):
-                if episode.get("type") == "video":
-                    episode_id = episode.get("id", "")
-                    episode_title = episode.get("title", "")
-                    if episode_id and episode_title:
-                        episode_titles[f"{episode_index:02d}"] = episode_title
-                        episode_index += 1
 
     if show_name is None:
         show_name = course_name
@@ -526,29 +557,38 @@ def extract_course_audio(
 
     # Extract audio and sync videos using per-file freshness checks
     try:
-        extract_audio(
-            course_dir=course_dir,
-            output_dir=output_dir,
-            show_name=safe_show_name,
-            season=safe_season,
-            audio_quality=audio_quality,
-            audio_format=audio_format,
-            chapter_titles=episode_titles,
-            session_types=session_types,
-        )
-
-        process_videos_for_plex(
-            course_dir=course_dir,
-            output_dir=video_output_dir,
-            show_name=safe_show_name,
-            season=safe_season,
-            chapter_titles=episode_titles,
-            session_types=session_types,
-        )
-
-        return True
+        episodes = find_episodes(course_dir)
+        total = len(episodes)
+        if not episodes:
+            logger.warning(f"No videos found in {course_dir}")
+        complete = True
+        if audio:
+            done = extract_audio(
+                course_dir=course_dir,
+                output_dir=output_dir,
+                show_name=safe_show_name,
+                season=safe_season,
+                audio_quality=audio_quality,
+                audio_format=audio_format,
+                session_types=session_types,
+                episodes=episodes,
+            )
+            logger.info(f"Audiobooks: {len(done)} of {total} videos")
+            complete = len(done) == total
+        if videos:
+            done = process_videos_for_plex(
+                course_dir=course_dir,
+                output_dir=video_output_dir,
+                show_name=safe_show_name,
+                season=safe_season,
+                session_types=session_types,
+                episodes=episodes,
+            )
+            logger.info(f"Videos: {len(done)} of {total}")
+            complete = complete and len(done) == total
+        return complete
     except Exception as e:
-        logger.error(f"Failed to extract audio: {e}")
+        logger.error(f"Failed to put the course into Plex: {e}")
         return False
 
 
@@ -557,8 +597,8 @@ def process_videos_for_plex(
     output_dir: Path,
     show_name: str,
     season: str = "01",
-    chapter_titles: Optional[Dict[str, str]] = None,
     session_types: Optional[Dict[str, Dict[str, str]]] = None,
+    episodes: Optional[List[Episode]] = None,
 ) -> List[str]:
     """
     Process video files for Plex.
@@ -568,10 +608,10 @@ def process_videos_for_plex(
         output_dir: Directory to output video files
         show_name: Name of the show
         season: Season number
-        chapter_titles: Mapping of chapter IDs to titles
         session_types: Dictionary of session type patterns and their description templates
                       e.g. {"workshop": {"pattern": "workshop-(\\d+)",
                                            "template": "Workshop session {0} providing hands-on practice"}}
+        episodes: The videos to process (default: every video of the course)
 
     Returns:
         List of processed files
@@ -587,43 +627,12 @@ def process_videos_for_plex(
 
     processed_files = []
 
-    # Get all numbered directories and sort them
-    numbered_dirs = []
-    for item in os.listdir(course_dir):
-        if not item[0].isdigit():
-            continue
-
-        dir_num_match = re.search(r"^(\d+)", item)
-        if dir_num_match:
-            dir_num = int(dir_num_match.group(1))
-            numbered_dirs.append((dir_num, item))
-
-    # Sort directories by number
-    numbered_dirs.sort()
-
-    # Filter to only include directories with video files
-    video_dirs = []
-    for dir_num, dir_name in numbered_dirs:
-        dir_path = course_dir / dir_name
-        if not dir_path.is_dir():
-            continue
-
-        video_file = find_video_file(dir_path)
-        if video_file:
-            video_dirs.append((dir_num, dir_name, video_file))
-
     # Evaluate each episode individually (never skip the whole directory by file count,
     # which masked updated source files and counted stray temp/corrupt files).
-    for i, (_, dir_name, video_file) in enumerate(video_dirs):
-        # Assign sequential episode number starting from 1
-        ep_num = f"{i + 1:02d}"  # Format as two digits with leading zero
-
-        # Extract title from directory name
-        title = extract_title(dir_name)
-
-        # If we have chapter titles, try to find a better title
-        if chapter_titles and ep_num in chapter_titles:
-            title = chapter_titles[ep_num]
+    _remove_abandoned(output_dir)
+    expected = set()
+    for episode in find_episodes(course_dir) if episodes is None else episodes:
+        ep_num, title, video_file = episode.number, episode.title, episode.video
 
         logger.info(f"Processing video {title}")
 
@@ -637,48 +646,9 @@ def process_videos_for_plex(
             extension=video_ext,
         )
         output_file = resolve_within(output_dir, output_filename)
+        expected.add(output_file.name)
 
-        # Generate a description based on the title and directory name
-        description = f"Episode {ep_num} of the {show_name} course."
-
-        # Apply session type detection based on configured patterns
-        dir_name_lower = dir_name.lower()
-
-        # Try to match session type patterns
-        for session_key, session_info in session_types.items():
-            if session_key in dir_name_lower:
-                # Try to extract session number if pattern provided
-                if "pattern" in session_info:
-                    match = re.search(session_info["pattern"], dir_name_lower)
-                    if match and "template" in session_info:
-                        # If found a number, format it into the template
-                        try:
-                            # Try positional formatting first
-                            description = session_info["template"].format(
-                                match.group(1), title=title, show_name=show_name, ep_num=ep_num
-                            )
-                        except (IndexError, KeyError):
-                            # Fall back to keyword formatting
-                            description = session_info["template"].format(
-                                title=title,
-                                show_name=show_name,
-                                session_num=match.group(1),
-                                ep_num=ep_num,
-                            )
-                    else:
-                        # Use default template if no match found
-                        description = session_info.get(
-                            "default_template",
-                            f"{session_key.replace('-', ' ').title()} focusing on {title}. Part of the {show_name} course.",
-                        )
-                else:
-                    # No pattern defined, use simple template
-                    description = session_info.get(
-                        "template",
-                        f"{session_key.replace('-', ' ').title()} focusing on {title}. Part of the {show_name} course.",
-                    )
-
-                break
+        description = describe_episode(episode, show_name, session_types)
 
         # Check if an up-to-date non-empty output file already exists
         skip_processing = False
@@ -706,7 +676,7 @@ def process_videos_for_plex(
         # Write ffmpeg output to a unique hidden sibling temp file, then atomically swap
         fd, staged_name = tempfile.mkstemp(
             dir=output_dir,
-            prefix=".thinkiplex.tmp-",
+            prefix=STAGED_PREFIX,
             suffix=video_ext,
         )
         os.close(fd)
@@ -753,7 +723,7 @@ def process_videos_for_plex(
             logger.info(f"Processed video {title} with metadata")
             processed_files.append(str(output_file))
         except Exception as e:
-            logger.error(f"Failed to process video: {e}")
+            logger.error(f"Failed to process video {video_file}: {e}")
         finally:
             if staged_output.exists():
                 try:
@@ -761,5 +731,6 @@ def process_videos_for_plex(
                 except OSError:
                     pass
 
+    _report_unknown_episodes(output_dir, season, expected)
     logger.info(f"Video processing complete. {len(processed_files)} files processed.")
     return processed_files
