@@ -6,7 +6,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from anthropic import Anthropic, APIConnectionError, APIError, AuthenticationError
+from anthropic import (
+    Anthropic,
+    APIConnectionError,
+    APIError,
+    AuthenticationError,
+    NotFoundError,
+)
 
 from ...utils.config import Config
 from ...utils.exceptions import AIProcessingError, ConfigError
@@ -115,10 +121,10 @@ class ClaudeService:
         if not self.models_config:
             logger.warning("No Claude models found in configuration. Using default values.")
             self.models_config = {
-                "claude-3-7-sonnet-latest": {
-                    "name": "Claude 3.7 Sonnet",
-                    "context_window": 200000,
-                    "max_output_tokens": 8192,
+                "claude-sonnet-5-6": {
+                    "name": "Claude Sonnet 5.6",
+                    "context_window": 1000000,
+                    "max_output_tokens": 64000,
                     "is_default": True,
                 }
             }
@@ -202,19 +208,7 @@ class ClaudeService:
         Returns:
             The token limit for the model
         """
-        # Try to get from config
-        model_config = self.models_config.get(model, {})
-        if "context_window" in model_config:
-            return int(model_config["context_window"])
-
-        # Fallback to hardcoded values if not in config
-        token_limits = {
-            "claude-3-7-sonnet-latest": 200000,
-            "claude-3-5-sonnet-latest": 200000,
-            "claude-3-opus-20240229": 200000,
-            "claude-3-haiku-20240307": 200000,
-        }
-        return token_limits.get(model, 100000)  # Default to 100k
+        return int(self.models_config.get(model, {}).get("context_window", 200000))
 
     def get_model_output_limit(self, model: str) -> int:
         """
@@ -226,19 +220,7 @@ class ClaudeService:
         Returns:
             The output token limit for the model
         """
-        # Try to get from config
-        model_config = self.models_config.get(model, {})
-        if "max_output_tokens" in model_config:
-            return int(model_config["max_output_tokens"])
-
-        # Fallback to hardcoded values if not in config
-        output_limits = {
-            "claude-3-7-sonnet-latest": 8192,
-            "claude-3-5-sonnet-latest": 8192,
-            "claude-3-opus-20240229": 4096,
-            "claude-3-haiku-20240307": 4096,
-        }
-        return output_limits.get(model, 4096)  # Default to 4096
+        return int(self.models_config.get(model, {}).get("max_output_tokens", 64000))
 
     def get_available_models(self) -> List[str]:
         """
@@ -416,18 +398,22 @@ class ClaudeService:
         """
         try:
             logger.info(f"Processing text with Claude model: {self.model}")
-            response = self.client.messages.create(
+            # Streamed, as the SDK refuses to wait for a long answer otherwise
+            with self.client.messages.stream(
                 model=self.model,
                 max_tokens=self.max_output_tokens,
                 messages=[{"role": "user", "content": prompt}],
-            )
-
-            logger.info(f"Text processed successfully with Claude using model {self.model}")
-            return str(response.content[0].text)
+            ) as stream:
+                response = stream.get_final_message()
 
         except AuthenticationError as e:
             logger.error(f"Authentication error with Claude API: {str(e)}")
             raise AIProcessingError(f"Authentication error with Claude API: {str(e)}") from e
+        except NotFoundError as e:
+            raise AIProcessingError(
+                f"Claude has no model {self.model}, or no longer. "
+                f"Set a current one under claude.models in {self.config.config_file}."
+            ) from e
         except APIConnectionError as e:
             logger.error(f"Connection error with Claude API: {str(e)}")
             raise AIProcessingError(f"Connection error with Claude API: {str(e)}") from e
@@ -437,3 +423,10 @@ class ClaudeService:
         except Exception as e:
             logger.error(f"Unexpected error with Claude API: {str(e)}")
             raise AIProcessingError(f"Unexpected error with Claude API: {str(e)}") from e
+
+        # Thinking counts toward max_output_tokens, and comes in blocks of its own
+        text = "".join(block.text for block in response.content if block.type == "text")
+        if response.stop_reason != "end_turn" or not text:
+            raise AIProcessingError(f"Claude did not finish its answer: {response.stop_reason}")
+        logger.info(f"Text processed successfully with Claude using model {self.model}")
+        return text

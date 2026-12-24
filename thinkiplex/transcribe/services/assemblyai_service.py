@@ -61,11 +61,8 @@ class AssemblyAIService:
             )
 
             transcript = self.transcriber.transcribe(str(audio_path), config)
-            logger.info(f"Transcription completed for {audio_path}")
 
-            return transcript
-
-        except aai.APIError as e:
+        except aai.AssemblyAIError as e:
             logger.error(f"AssemblyAI API error: {str(e)}")
             raise TranscriptionError(f"AssemblyAI API error: {str(e)}") from e
 
@@ -77,9 +74,16 @@ class AssemblyAIService:
             logger.exception(f"Unexpected error transcribing audio: {str(e)}")
             raise TranscriptionError(f"Unexpected error transcribing audio: {str(e)}") from e
 
+        # A job that failed on the server is returned, not raised
+        if transcript.status == aai.TranscriptStatus.error:
+            raise TranscriptionError(f"AssemblyAI could not transcribe it: {transcript.error}")
+        logger.info(f"Transcription completed for {audio_path}")
+        return transcript
+
     def format_transcript(self, transcript: aai.Transcript) -> str:
         """
-        Format the transcript into a readable string with speaker labels and timestamps.
+        Format the transcript into a readable string, with speaker labels and
+        timestamps if speakers were asked for.
 
         Args:
             transcript: The transcript object from AssemblyAI
@@ -93,14 +97,14 @@ class AssemblyAIService:
         try:
             formatted_text = ""
 
-            for utterance in transcript.utterances:
+            for utterance in transcript.utterances or []:
                 start_time = str(timedelta(milliseconds=utterance.start))[:-3]
                 end_time = str(timedelta(milliseconds=utterance.end))[:-3]
                 formatted_text += (
                     f"Speaker {utterance.speaker} {start_time} - {end_time}: {utterance.text}\n\n"
                 )
 
-            return formatted_text
+            return formatted_text or transcript.text or "(no speech found)"
 
         except AttributeError as e:
             logger.error(f"Error formatting transcript: {str(e)}")
@@ -109,26 +113,3 @@ class AssemblyAIService:
         except Exception as e:
             logger.exception(f"Unexpected error formatting transcript: {str(e)}")
             raise TranscriptionError(f"Unexpected error formatting transcript: {str(e)}") from e
-
-    def delete_transcript(self, transcript_id: str) -> None:
-        """
-        Delete a transcript from AssemblyAI servers.
-
-        Args:
-            transcript_id: The ID of the transcript to delete
-
-        Raises:
-            TranscriptionError: If there's an error during deletion
-        """
-        try:
-            logger.info(f"Deleting transcript with ID: {transcript_id}")
-            self.transcriber.delete_transcript(transcript_id)
-            logger.info(f"Transcript {transcript_id} deleted from AssemblyAI servers")
-
-        except aai.APIError as e:
-            logger.error(f"AssemblyAI API error deleting transcript: {str(e)}")
-            raise TranscriptionError(f"AssemblyAI API error deleting transcript: {str(e)}") from e
-
-        except Exception as e:
-            logger.exception(f"Unexpected error deleting transcript: {str(e)}")
-            raise TranscriptionError(f"Unexpected error deleting transcript: {str(e)}") from e

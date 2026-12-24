@@ -12,7 +12,7 @@ from thinkiplex.transcribe.processor import Processor
 processor = Processor(
     course_name="course-name",
     diarize=True,
-    claude_model="claude-3-7-sonnet-latest",
+    claude_model="claude-sonnet-5-6",
     prompt_type="comprehensive"
 )
 ```
@@ -98,7 +98,7 @@ The `Summarizer` class generates AI summaries from transcriptions using Claude A
 from thinkiplex.transcribe.summarizer import Summarizer
 
 summarizer = Summarizer(
-    model="claude-3-7-sonnet-latest",
+    model="claude-sonnet-5-6",
     prompt_type="comprehensive"
 )
 ```
@@ -128,7 +128,7 @@ Generates an AI summary from a transcript using Claude AI, with optional additio
 The transcription functionality is accessible through the ThinkiPlex CLI:
 
 ```bash
-python -m thinkiplex process course-name --transcribe [options]
+python -m thinkiplex --course course-name --transcribe [options]
 ```
 
 ### Options
@@ -137,4 +137,4 @@ python -m thinkiplex process course-name --transcribe [options]
 - `--claude-model MODEL`: Specify the Claude model to use
 - `--no-diarization`: Disable speaker diarization
 - `--prompt-type TYPE`: Specify the prompt type for AI summaries
-- `--sessions SESSIONS`: Comma-separated list of session numbers to process
+- `--reprocess-summaries`: Make existing summaries again
