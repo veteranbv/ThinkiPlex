@@ -7,3 +7,7 @@ pytest==9.2.0
 hypothesis==6.177.1
 pydantic==2.14.4
 python-dotenv==1.2.4
+# The PDF tests read and write real files.
+markdown==3.11.4
+PyPDF2==3.0.1
+weasyprint==70.0

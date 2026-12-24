@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import sys
 import tempfile
+import types
 from pathlib import Path
 
 import PyPDF2
@@ -12,8 +14,12 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from weasyprint import HTML
 
-from thinkiplex.main import generate_pdf
 from thinkiplex.pdf import generator
+
+with pytest.MonkeyPatch.context() as without_menu:
+    # The command line needs this to start, but not to make a PDF.
+    without_menu.setitem(sys.modules, "inquirer", types.SimpleNamespace(errors=None))
+    from thinkiplex.main import generate_pdf
 
 
 def write_pdf(path: Path, marker: str, pages: int) -> None:
