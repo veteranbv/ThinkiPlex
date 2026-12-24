@@ -12,15 +12,21 @@ function video_downloader_videoproxy($video_url, $file_name, $quality = "720p") 
 
     if(!empty($id)) {
         video_downloader_wistia($id, $file_name, $quality);
+    } else {
+        report_failure("no video found at " . $video_url);
     }
 }
 
 function video_downloader_wistia($wistia_id, $file_name, $quality = "720p") {
     $video_data_url = "https://fast.wistia.com/embed/medias/".$wistia_id.".json";
-    $final_video_data = json_decode(file_get_contents($video_data_url), true);
-    // echo $final_video_data;
+    [$body, $status] = http_get($video_data_url, [], [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60]);
+    $final_video_data = json_decode((string) $body, true);
     # Get the video url by display_name in the list of assets
-    $video_assets = $final_video_data["media"]["assets"];
+    $video_assets = $final_video_data["media"]["assets"] ?? [];
+    if (!$video_assets) {
+        report_failure("Wistia has no video " . $wistia_id . " (HTTP status " . $status . ")");
+        return;
+    }
     $video_assets_count = count($video_assets);
     $video_assets_index = 0;
     $video_assets_found = false;

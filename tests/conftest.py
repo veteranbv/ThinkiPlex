@@ -3,6 +3,7 @@ Fixtures and Hypothesis profile configuration for tests.
 """
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -72,3 +73,13 @@ def temp_dir():
     """Create a temporary directory."""
     with tempfile.TemporaryDirectory() as d:
         yield Path(d)
+
+
+@pytest.fixture(scope="session")
+def php() -> str:
+    found = shutil.which("php")
+    if found is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must have php, or these checks never run")
+        pytest.skip("needs php with curl and mbstring")
+    return found

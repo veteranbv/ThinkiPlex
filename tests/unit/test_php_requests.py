@@ -9,7 +9,6 @@ from __future__ import annotations
 import http.server
 import json
 import os
-import shutil
 import ssl
 import subprocess
 import threading
@@ -28,16 +27,6 @@ $cookiedata = %s;
 $clientdate = %s;
 echo json_encode(call_user_func_array($argv[3], json_decode($argv[4], true)));
 """
-
-
-@pytest.fixture(scope="session")
-def php() -> str:
-    found = shutil.which("php")
-    if found is None:
-        if os.environ.get("CI"):
-            pytest.fail("CI must have php, or these checks never run")
-        pytest.skip("needs php with curl and mbstring")
-    return found
 
 
 class Site:
