@@ -6,7 +6,7 @@ This guide provides instructions for setting up a development environment and co
 
 ### Prerequisites
 
-- Python 3.8 or higher
+- Python 3.9 or higher
 - Docker (optional, but recommended for the PHP downloader)
 - ffmpeg (required for media processing)
 - Git
@@ -16,8 +16,8 @@ This guide provides instructions for setting up a development environment and co
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/yourusername/thinkiplex.git
-   cd thinkiplex
+   git clone https://github.com/veteranbv/ThinkiPlex.git
+   cd ThinkiPlex
    ```
 
 2. Create a virtual environment:

@@ -72,7 +72,8 @@ mypy thinkiplex
 To build the package:
 
 ```bash
-python setup.py sdist bdist_wheel
+pip install build
+python -m build
 ```
 
 ## Releasing
