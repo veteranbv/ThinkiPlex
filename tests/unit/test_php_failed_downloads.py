@@ -341,10 +341,17 @@ def test_narration_is_kept_when_other_slides_are_silent(platform, slides, tmp_pa
 
 def test_photo_with_an_odd_height_becomes_a_video(platform, slides, tmp_path):
     picture = tmp_path / "odd.jpg"
+    # Without rgb24, ffmpeg 6.1 makes the picture 62 high.
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x63", "-frames:v", "1", "-pix_fmt", "yuvj420p", str(picture)],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x63,format=rgb24", "-frames:v", "1",
+         "-pix_fmt", "yuvj420p", str(picture)],
         check=True,
     )  # fmt: skip
+    size = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=width,height,pix_fmt", "-of", "csv=p=0", str(picture)],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    assert size.stdout.strip() == "64,63,yuvj420p"
     platform.routes[f"{FILES}/slide.jpg"] = (200, picture.read_bytes())
     slide = platform.routes[f"{API}/presentations/1"][1]["presentation_items"][0]
     slide.update(image_file_url=f"//{FILES}/slide.jpg", image_file_name="slide.jpg")
