@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional, Union
 
-import PyPDF2
+import pypdf
 
 from ..utils.config import Config
 from ..utils.logging import get_logger
@@ -676,8 +676,8 @@ class PDFGenerator:
             
             # Open the PDF
             with open(pdf_path, 'rb') as f:
-                reader = PyPDF2.PdfReader(f)
-                writer = PyPDF2.PdfWriter()
+                reader = pypdf.PdfReader(f)
+                writer = pypdf.PdfWriter()
                 
                 # Copy all pages from the input PDF
                 for page in reader.pages:
@@ -703,7 +703,7 @@ class PDFGenerator:
                         
                     if level == 0:
                         # Add top-level bookmark and store reference
-                        bookmark_obj = writer.add_outline_item(title, page_num)
+                        bookmark_obj = writer.add_outline_item(title=title, page_number=page_num)
                         bookmark_refs[title] = bookmark_obj
                 
                 # Then add child bookmarks (level > 0)
@@ -735,11 +735,13 @@ class PDFGenerator:
                     if parent_title and parent_title in bookmark_refs:
                         # Add as child of parent
                         parent_ref = bookmark_refs[parent_title]
-                        child_ref = writer.add_outline_item(title, page_num, parent=parent_ref)
+                        child_ref = writer.add_outline_item(
+                            title=title, page_number=page_num, parent=parent_ref
+                        )
                         bookmark_refs[title] = child_ref
                     else:
                         # Add as top-level if parent not found
-                        bookmark_obj = writer.add_outline_item(title, page_num)
+                        bookmark_obj = writer.add_outline_item(title=title, page_number=page_num)
                         bookmark_refs[title] = bookmark_obj
                 
                 # Write the output PDF

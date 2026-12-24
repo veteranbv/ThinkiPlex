@@ -159,7 +159,7 @@ def test_no_shell_reads_the_link_in_the_container(name, arguments):
 
 START = """
 import sys, types
-for name in ("inquirer", "markdown", "PyPDF2", "weasyprint"):
+for name in ("inquirer", "markdown", "pypdf", "weasyprint"):
     sys.modules[name] = types.SimpleNamespace(HTML=None, errors=None)
 import thinkiplex.main as main
 sys.exit(main.main())

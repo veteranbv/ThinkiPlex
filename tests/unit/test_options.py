@@ -145,7 +145,7 @@ def prompt(questions):
     return said
 sys.modules["inquirer"] = types.SimpleNamespace(
     List=Question, Text=Question, Confirm=Question, prompt=prompt, errors=None)
-for name in ("markdown", "PyPDF2", "weasyprint"):
+for name in ("markdown", "pypdf", "weasyprint"):
     sys.modules[name] = types.SimpleNamespace(HTML=None)
 import thinkiplex.main as main
 sys.exit(main.main())
