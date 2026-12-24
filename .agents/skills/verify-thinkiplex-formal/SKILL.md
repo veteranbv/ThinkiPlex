@@ -22,8 +22,8 @@ ephemeral secret `.env` cleanup, and atomic media swaps where unit tests rarely
 exercise every crash or retry interleaving. Bounded TLC model checking explores
 every reachable state within explicit finite bounds in under one second, both
 locally via `formal/tla/run_tlc.py` and in `.github/workflows/ci.yml` against
-SHA-256-pinned `tla2tools.jar` `v1.8.0`
-(`b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7`).
+SHA-256-pinned `tla2tools.jar` `v1.7.4`
+(`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`).
 
 ## Coverage Map
 
@@ -96,10 +96,10 @@ python3 formal/tla/check_spec_drift.py --repo . --strict --pr-base origin/main -
 python3 formal/tla/run_tlc.py --workers 1 --coverage 1 --fail-on-dead-actions
 ```
 
-To verify against the pinned CI `tla2tools.jar` `v1.8.0` digest explicitly:
+To verify against the pinned CI `tla2tools.jar` `v1.7.4` digest explicitly:
 
 ```bash
-python3 formal/tla/run_tlc.py --jar /path/to/tla2tools.jar --expected-sha256 b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7 --workers 1 --coverage 1 --fail-on-dead-actions
+python3 formal/tla/run_tlc.py --jar /path/to/tla2tools.jar --expected-sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 --workers 1 --coverage 1 --fail-on-dead-actions
 ```
 
 ## Reading the Verdict: Real Code Bug vs. Modeling Error
