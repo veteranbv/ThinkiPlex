@@ -6,10 +6,9 @@ This module provides the main functionality for generating a single PDF from cou
 
 import json
 import re
-import shutil
 import tempfile
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 import pypdf
 
@@ -47,19 +46,10 @@ class PDFGenerator:
             config_file: Path to the configuration file
         """
         self.config = Config(config_file or "config/thinkiplex.yaml")
-        self.temp_dir = Path(tempfile.mkdtemp())
+        self.module_titles: Dict[int, str] = {}  # The name of each chapter by its number
         # Files that are not in the PDF: ones with an error, and ones of another type
         self.failed_files: List[str] = []
         self.other_files: List[Path] = []
-        logger.info(f"Created temporary directory: {self.temp_dir}")
-
-    def __del__(self) -> None:
-        """Clean up temporary files."""
-        try:
-            shutil.rmtree(self.temp_dir)
-            logger.info(f"Removed temporary directory: {self.temp_dir}")
-        except Exception as e:
-            logger.warning(f"Error removing temporary directory: {e}")
 
     def generate_course_pdf(
         self, course_id: str, output_file: Optional[Union[str, Path]] = None
@@ -84,9 +74,6 @@ class PDFGenerator:
             # Try to use the current working directory first
             base_dir = Path.cwd()
             downloads_dir = base_dir / "data" / "courses" / course_id
-
-            # Create the directory if it doesn't exist
-            downloads_dir.mkdir(parents=True, exist_ok=True)
 
             # Set the output file path
             output_file = downloads_dir / f"{course_id}_resources.pdf"
@@ -325,6 +312,7 @@ class PDFGenerator:
         logger.info(f"Found {module_count} modules to process")
         for module_num, module_path in modules:
             logger.info(f"Processing module {module_num}: {module_path.name}")
+            self.module_titles.setdefault(module_num, self._clean_name(module_path.name))
             
             # For indexing the PDF filenames 
             module_idx = f"{module_num:04d}"
@@ -500,11 +488,10 @@ class PDFGenerator:
         # Replace separators with spaces
         cleaned = cleaned.replace("-", " ").replace("_", " ")
         
-        # Capital case
+        # Capital first letters. The others stay, so AWS does not become Aws.
         words = cleaned.split()
         if words:
-            words = [w.capitalize() for w in words if w.strip()]
-            return " ".join(words)
+            return " ".join(word[0].upper() + word[1:] for word in words)
         
         return name
 
@@ -655,7 +642,7 @@ class PDFGenerator:
         for pdf_file in pdf_files:
             match = CONTENT_NAME.match(Path(pdf_file).name)
             if match and match["module"]:
-                title = self._clean_name(f"Module {int(match['module'])}")
+                title = self.module_titles[int(match["module"])]
                 bookmarks.append({"title": title, "level": 0, "page": page})
             elif match:
                 title = self._extract_title_from_filename(match["file"])
@@ -683,67 +670,18 @@ class PDFGenerator:
                 for page in reader.pages:
                     writer.add_page(page)
                 
-                # Dictionary to store bookmark references by title
-                bookmark_refs = {}
-                
-                # First add all top-level bookmarks
-                for i, bookmark in enumerate(bookmarks):
-                    title = bookmark.get("title", f"Untitled {i}")
-                    level = bookmark.get("level", 0)
-                    page_num = bookmark.get("page", 0)
-                    
-                    # Make sure page number is valid (convert to int if it's a string)
-                    try:
-                        if isinstance(page_num, str):
-                            page_num = int(page_num)
-                        if page_num < 0 or page_num >= len(reader.pages):
-                            continue
-                    except (ValueError, TypeError):
+                # A file belongs to the module before it
+                module = None
+                for bookmark in bookmarks:
+                    if bookmark["page"] >= len(reader.pages):
                         continue
-                        
-                    if level == 0:
-                        # Add top-level bookmark and store reference
-                        bookmark_obj = writer.add_outline_item(title=title, page_number=page_num)
-                        bookmark_refs[title] = bookmark_obj
-                
-                # Then add child bookmarks (level > 0)
-                for i, bookmark in enumerate(bookmarks):
-                    title = bookmark.get("title", f"Untitled {i}")
-                    level = bookmark.get("level", 0)
-                    page_num = bookmark.get("page", 0)
-                    
-                    # Make sure page number is valid (convert to int if it's a string)
-                    try:
-                        if isinstance(page_num, str):
-                            page_num = int(page_num)
-                        if page_num < 0 or page_num >= len(reader.pages):
-                            continue
-                    except (ValueError, TypeError):
-                        continue
-                    
-                    # Skip top-level bookmarks as they were already added
-                    if level == 0:
-                        continue
-                        
-                    # Find parent bookmark
-                    parent_title = None
-                    for j in range(i-1, -1, -1):
-                        if bookmarks[j].get("level", 0) < level:
-                            parent_title = bookmarks[j].get("title", f"Untitled {j}")
-                            break
-                    
-                    if parent_title and parent_title in bookmark_refs:
-                        # Add as child of parent
-                        parent_ref = bookmark_refs[parent_title]
-                        child_ref = writer.add_outline_item(
-                            title=title, page_number=page_num, parent=parent_ref
-                        )
-                        bookmark_refs[title] = child_ref
-                    else:
-                        # Add as top-level if parent not found
-                        bookmark_obj = writer.add_outline_item(title=title, page_number=page_num)
-                        bookmark_refs[title] = bookmark_obj
-                
+                    is_module = bookmark["level"] == 0
+                    item = writer.add_outline_item(
+                        bookmark["title"], bookmark["page"], parent=None if is_module else module
+                    )
+                    if is_module:
+                        module = item
+
                 # Write the output PDF
                 temp_output = Path(str(pdf_path) + ".tmp")
                 with open(temp_output, 'wb') as out_f:
@@ -794,39 +732,10 @@ class PDFGenerator:
         modules = sorted(module_files.keys())
         
         for module_num in modules:
-            # Find the module name
-            module_name = self._clean_name(f"Module {module_num}")
-            
-            # Try to find the real module name from the file system
-            course_id = None
-            for key in self.config.config:
-                if key.startswith("course:"):
-                    course_id = key.split(":")[1]
-                    break
-                
-            if not course_id:
-                # Try to extract course ID from content file paths
-                for file_path in content_files:
-                    if "courses" in file_path.parts:
-                        course_idx = file_path.parts.index("courses")
-                        if course_idx < len(file_path.parts) - 1:
-                            course_id = file_path.parts[course_idx + 1]
-                            break
-            
-            if course_id:
-                downloads_dir = Path.cwd() / "data" / "courses" / course_id / "downloads"
-                if downloads_dir.exists():
-                    for dir_path in downloads_dir.iterdir():
-                        if dir_path.is_dir():
-                            match = re.match(r"^(\d+)\.", dir_path.name)
-                            if match and int(match.group(1)) == module_num:
-                                module_name = self._clean_name(dir_path.name)
-                                break
-            
             # Create divider page
             divider_path = self.temp_dir / f"divider_{module_num:04d}.pdf"
             divider_page = create_section_header(
-                section_title=module_name,
+                section_title=self.module_titles[module_num],
                 output_file=divider_path,
                 course_name=course_name
             )
