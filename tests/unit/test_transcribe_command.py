@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from thinkiplex.organizer.audio import extract_course_audio
+
 REPO = Path(__file__).resolve().parents[2]
 SAMPLE = (REPO / "config" / "thinkiplex.yaml.sample").read_text(encoding="utf-8")
 SPOKEN = "The secret ingredient is cardamom"
@@ -21,6 +23,7 @@ class Course:
 
     def __init__(self, folder: Path) -> None:
         self.folder, self.fake = folder, folder / "fake"
+        self.slug = "demo"
         self.fake.mkdir()
         self.answers(text=SPOKEN)
         self.config = yaml.safe_load(SAMPLE)
@@ -31,7 +34,6 @@ class Course:
         self.chapter = folder / "data/courses/demo/downloads/1. Module One"
         (self.chapter / "audio").mkdir(parents=True)
         (self.chapter / "audio" / "talk.mp3").write_bytes(b"sound")
-        (folder / "data/courses/demo/plex/home-video/Demo").mkdir(parents=True)
         # The command line needs these to start, but not to transcribe.
         for name in ("inquirer", "markdown", "PyPDF2", "weasyprint"):
             (self.fake / f"{name}.py").write_text("HTML = errors = None\n")
@@ -39,6 +41,13 @@ class Course:
 
     def answers(self, **transcript: str) -> None:
         (self.fake / "transcript.json").write_text(json.dumps(transcript))
+
+    def rename(self, slug: str, show: str) -> None:
+        courses = self.folder / "data/courses"
+        (courses / self.slug).rename(courses / slug)
+        self.config["courses"] = {slug: {**self.config["courses"][self.slug], "show_name": show}}
+        self.chapter = courses / slug / "downloads" / self.chapter.name
+        self.slug = slug
 
     def run(self, *options: str) -> subprocess.CompletedProcess:
         (self.folder / "config").mkdir(exist_ok=True)
@@ -50,7 +59,7 @@ class Course:
         )
         paths = [self.fake, REPO / "tests" / "fake_sdks", REPO]
         return subprocess.run(
-            [sys.executable, "-c", start, "--course", "demo", "--skip-organize", "--transcribe", *options],
+            [sys.executable, "-c", start, "--course", self.slug, "--skip-organize", "--transcribe", *options],
             cwd=self.folder, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
             env={"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join(map(str, paths)),
                  "PYTHONDONTWRITEBYTECODE": "1", "FAKE": str(self.fake),
@@ -100,6 +109,18 @@ def test_command_works_without_speaker_names(course):
     assert done.returncode == 0, done.stderr
     assert course.log("jobs") == ["talk.mp3 speakers=False"]
     assert course.transcript.read_text() == SPOKEN
+
+
+@pytest.mark.parametrize("slug, show", [("demo-2024", "Demo"), ("demo", "What is Python?")])
+def test_course_is_transcribed_after_the_organizer_named_its_plex_folder(course, slug, show):
+    """The organizer adds the year and drops characters that a folder cannot have."""
+    course.rename(slug, show)
+    extract_course_audio(slug, course.folder, show_name=show, audio=False)
+    (folder,) = (course.folder / f"data/courses/{slug}/plex/home-video").iterdir()
+    assert folder.name != show
+    done = course.run()
+    assert done.returncode == 0, done.stderr
+    assert SPOKEN in course.transcript.read_text()
 
 
 def test_second_run_pays_for_nothing(course):
