@@ -1,8 +1,9 @@
 <?php
 
-$clientdate = $_ENV['CLIENT_DATE'];
-$cookiedata = $_ENV['COOKIE_DATA'];
-$video_download_quality = $_ENV['VIDEO_DOWNLOAD_QUALITY'];
+// Not $_ENV, which is empty with the php.ini files that PHP comes with.
+$clientdate = getenv('CLIENT_DATE');
+$cookiedata = getenv('COOKIE_DATA');
+$video_download_quality = getenv('VIDEO_DOWNLOAD_QUALITY');
 $FFMPEG_PRESENTATION_MERGE_FLAG = true;
 $msg = '';
 

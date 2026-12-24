@@ -4,17 +4,38 @@ Scripts Module
 This module provides functions that replace the shell scripts in the root directory.
 """
 
+import contextlib
 import json
 import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from thinkiplex.utils.dotenv_writer import write_php_env_file
+from thinkiplex.utils.config import Config
 from thinkiplex.utils.paths import extract_course_slug, resolve_within, sanitize_path_component
 
 logger = logging.getLogger(__name__)
+
+
+def _find_course(slug: str) -> Tuple[str, str]:
+    """
+    Find the configured course that a course file belongs to.
+
+    The name in the config can differ from the link, and two sites can have a
+    course with the same slug. The cookie must not go to the wrong one.
+
+    Returns:
+        Name and link of the course
+    """
+    found = []
+    for name, course in Config().get_courses().items():
+        with contextlib.suppress(ValueError):  # Another course may have a bad link.
+            if extract_course_slug(course["course_link"]) == slug:
+                found.append((name, course["course_link"]))
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} courses in the config have a link to {slug}, not 1")
+    return found[0]
 
 
 def run_php_downloader(
@@ -39,60 +60,38 @@ def run_php_downloader(
     """
     logger.info("Running PHP downloader...")
 
-    # Get the base directory
     base_dir = Path.cwd()
+    script = base_dir / "thinkiplex" / "downloader" / "php" / "thinkidownloader3.php"
 
-    # Set up paths
-    php_dir = base_dir / "thinkiplex" / "downloader" / "php"
-    php_env_file = php_dir / ".env"
-
-    # Check if the PHP directory exists
-    if not php_dir.exists():
-        logger.error(f"PHP directory not found: {php_dir}")
-        return False
-
-    # Validate arguments before writing credentials or changing directories
-    cmd = ["php", "thinkidownloader3.php"]
-    if json_file:
-        cmd.extend(["--json", str(json_file)])
-    elif course_link:
-        cmd.append(str(course_link))
-    else:
-        logger.error("No course link or JSON file specified")
-        return False
-
-    # Create a new ephemeral 0600 environment file with the provided parameters
     try:
-        write_php_env_file(
-            php_env_file,
-            course_link="" if json_file else (course_link or ""),
-            course_data_file=str(json_file) if json_file else "",
-            client_date=client_date,
-            cookie_data=cookie_data,
-            video_quality=video_quality,
-        )
-    except Exception as e:
-        logger.error(f"Error creating environment file: {e}")
-        return False
+        if json_file:
+            with open(json_file, encoding="utf-8") as f:
+                course_name, course_link = _find_course(json.load(f)["course"]["slug"])
+            arguments = ["--json", str(Path(json_file).absolute())]
+        elif course_link:
+            course_name = extract_course_slug(course_link)
+            arguments = [course_link]
+        else:
+            logger.error("No course link or JSON file specified")
+            return False
+        course_name = sanitize_path_component(course_name, fallback="course")
+        target_dir = resolve_within(base_dir / "data" / "courses", course_name, "downloads")
+        os.makedirs(target_dir, exist_ok=True)
 
-    # Change to the PHP directory and run the command
-    try:
-        os.chdir(php_dir)
-        subprocess.run(cmd, check=True)
+        env = {
+            **os.environ,
+            "COURSE_LINK": course_link,
+            "CLIENT_DATE": client_date,
+            "COOKIE_DATA": cookie_data,
+            "VIDEO_DOWNLOAD_QUALITY": video_quality,
+            "TARGET_DIR": str(target_dir),
+        }
+        subprocess.run(["php", str(script), *arguments], check=True, cwd=target_dir, env=env)
         logger.info("PHP downloader completed successfully")
         return True
-    except subprocess.CalledProcessError as e:
-        logger.error(f"Error running PHP downloader: {e}")
+    except Exception as e:
+        logger.error(f"Error running PHP downloader: {e!r}")
         return False
-    finally:
-        # Always restore working directory and remove ephemeral secret .env
-        os.chdir(base_dir)
-        try:
-            php_env_file.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            logger.warning(f"Failed to remove temporary environment file: {e}")
 
 
 def run_php_downloader_docker(

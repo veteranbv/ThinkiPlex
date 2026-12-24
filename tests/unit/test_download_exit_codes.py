@@ -100,14 +100,22 @@ def test_unusable_course_file_ends_with_1(platform, content):
     file = platform.folder / "selected.json"
     if content is not None:
         file.write_text(content)
+    assert platform.run_script("--json", str(file), COURSE_LINK=LINK) == 1, platform.output
+    assert "has no course" in platform.output
+
+
+def test_course_file_without_a_link_ends_with_1(platform):
+    file = platform.folder / "selected.json"
+    file.write_text(json.dumps(platform.course))
     assert platform.run_script("--json", str(file)) == 1, platform.output
+    assert "the link of this course is not known" in platform.output
 
 
 def test_failed_item_of_a_course_file_ends_with_1(platform):
     file = platform.folder / "selected.json"
     file.write_text(json.dumps(platform.course))
     platform.routes.clear()
-    assert platform.run_script("--json", str(file)) == 1, platform.output
+    assert platform.run_script("--json", str(file), COURSE_LINK=LINK) == 1, platform.output
     assert "FAILED ITEMS (3)" in platform.output
 
 
@@ -132,7 +140,7 @@ sys.exit(main.main())
 """
 # Like Docker: without the option, the exit code of the container is lost.
 DOCKER = """#!/bin/sh
-echo "$@" >> "$CALLS"
+echo "$COURSE_LINK $@" >> "$CALLS"
 case "$*" in *"--exit-code-from thinkidownloader"*) exit "$CONTAINER_EXIT";; esac
 """
 
@@ -154,13 +162,32 @@ class Program:
         (self.base / "bin" / name).write_text(text)
         (self.base / "bin" / name).chmod(0o755)
 
-    def run(self, *options: str, container_exit: int = 0, **config) -> int:
+    def use(self, platform: Platform) -> None:
+        """Have PHP outside a container, with settings that leave $_ENV empty."""
+        options = f"-d curl.cainfo={platform.cert} -d variables_order=GPCS"
+        proxy = f"http://127.0.0.1:{platform.listener.getsockname()[1]}"
+        self.tool("php", f'#!/bin/sh\nhttps_proxy={proxy} exec "{platform.php}" {options} "$@"\n')
+
+    def downloaded(self) -> list[str]:
+        return sorted(path.name for path in self.course.glob("downloads/*/*/*.pdf"))
+
+    def run(
+        self, *options: str, container_exit: int = 0, others=None, name="demo", **config
+    ) -> int:
         file = self.base / "config/thinkiplex.yaml"
         file.parent.mkdir(exist_ok=True)
-        course = {"course_link": LINK, "client_date": "date", "cookie_data": "cookie", **config}
-        file.write_text(json.dumps({"global": {"base_dir": "."}, "courses": {"demo": course}}))
+        course = {
+            "course_link": LINK,
+            "show_name": "Demo",
+            "client_date": "date",
+            "cookie_data": "cookie",
+            **config,
+        }
+        file.write_text(
+            json.dumps({"global": {"base_dir": "."}, "courses": {name: course, **(others or {})}})
+        )
         done = subprocess.run(
-            [sys.executable, "-c", START, "--course", "demo", *options],
+            [sys.executable, "-c", START, *(options if "--cookie-data" in options else ("--course", "demo", *options))],
             cwd=self.base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
             env={"PATH": f"{self.base / 'bin'}:/usr/bin:/bin", "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
                  "CALLS": str(self.base / "calls"), "CONTAINER_EXIT": str(container_exit)},
@@ -210,3 +237,78 @@ def test_missing_docker_ends_with_1(program):
 def test_download_runs_only_when_asked(program, options, config, downloads):
     assert program.run(*options, **config) == 0, program.output
     assert (program.downloads(), program.in_plex()) == (downloads, 1)
+
+
+SESSION = ("--client-date", "date", "--cookie-data", 'a=$HOME; b="c"')
+
+
+def test_php_without_a_container_downloads_the_course(program, platform):
+    program.use(platform)
+    before = sorted(PHP_DIR.rglob("*"))
+    assert program.run("--run-php", LINK, *SESSION) == 0, program.output
+    assert program.downloaded() == ["1.pdf", "2.pdf", "3.pdf"]
+    assert (program.course / "downloads/demo.json").exists()
+    assert platform.cookies == {SESSION[3]}
+    assert "Warning" not in program.output
+    assert sorted(PHP_DIR.rglob("*")) == before
+
+    platform.course["contents"][1]["updated_at"] = "day 2"
+    platform.routes[f"{FILES}/2.pdf"] = (404, b"gone")
+    assert program.run("--run-php", LINK, *SESSION) == 1, program.output
+
+
+@pytest.mark.parametrize("link", ["https://school.example/", "https://school.example/.."])
+def test_php_without_a_container_needs_a_course_link(program, platform, link):
+    program.use(platform)
+    assert program.run("--run-php", link, *SESSION) == 1, program.output
+    assert platform.asked == [] and program.downloaded() == []
+
+
+def test_php_without_a_container_downloads_a_course_file(program, platform):
+    program.use(platform)
+    platform.course["chapters"][0]["content_ids"] = [1, 3]
+    (program.base / "selected.json").write_text(json.dumps(platform.course))
+    assert program.run("--run-php-json", "selected.json", *SESSION) == 0, program.output
+    assert program.downloaded() == ["1.pdf", "3.pdf"]
+
+
+@pytest.mark.parametrize(
+    "content", [None, "{", '{"course": {"slug": "other"}, "chapters": [], "contents": []}']
+)
+def test_course_file_of_an_unknown_course_ends_with_1(program, platform, content):
+    program.use(platform)
+    if content is not None:
+        (program.base / "selected.json").write_text(content)
+    assert program.run("--run-php-json", "selected.json", *SESSION) == 1, program.output
+    assert platform.asked == [] and "Traceback" not in program.output
+
+
+def other_course(link: str) -> dict:
+    return {"other": {"course_link": link, "show_name": "Other"}}
+
+
+def test_course_file_is_matched_by_the_link_not_by_the_name(program, platform):
+    program.use(platform)
+    (program.base / "selected.json").write_text(json.dumps(platform.course))
+    others = other_course("not a link")
+    options = ("--run-php-json", "selected.json", *SESSION)
+    assert program.run(*options, name="training", others=others) == 0, program.output
+    # Where a normal run of this course puts them.
+    folder = program.base / "data/courses/training/downloads"
+    assert sorted(path.name for path in folder.glob("*/*/*.pdf")) == ["1.pdf", "2.pdf", "3.pdf"]
+    assert program.downloaded() == []
+
+
+def test_cookie_is_not_sent_when_two_sites_have_the_course(program, platform):
+    program.use(platform)
+    (program.base / "selected.json").write_text(json.dumps(platform.course))
+    others = other_course("https://another.example/courses/take/demo")
+    assert program.run("--run-php-json", "selected.json", *SESSION, others=others) == 1
+    assert platform.asked == [] and "2 courses" in program.output
+
+
+def test_run_docker_uses_docker(program, platform):
+    program.use(platform)
+    assert program.run("--run-docker", "--run-php", LINK, *SESSION) == 0, program.output
+    assert platform.asked == []
+    assert (program.base / "calls").read_text().startswith(LINK + " compose ")
