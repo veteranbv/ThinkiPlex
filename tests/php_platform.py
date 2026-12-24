@@ -120,6 +120,19 @@ class Platform:
             env={"PATH": os.environ["PATH"], "https_proxy": proxy, **env},
         )  # fmt: skip
 
+    def run_script(self, *args: str, **env: str) -> int:
+        """Run the program itself, the way the container does. Returns its exit code."""
+        proxy = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        session = {"CLIENT_DATE": "date", "COOKIE_DATA": "cookie", "VIDEO_DOWNLOAD_QUALITY": "720p"}
+        done = subprocess.run(
+            [self.php, "-d", f"curl.cainfo={self.cert}", "-d", "variables_order=EGPCS",
+             str(PHP_DIR / "thinkidownloader3.php"), *args],
+            cwd=self.course_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
+            env={"PATH": os.environ["PATH"], "https_proxy": proxy, "TARGET_DIR": str(self.course_dir), **session, **env},
+        )  # fmt: skip
+        self.output = done.stdout
+        return done.returncode
+
     def run(self, **env: str) -> dict:
         """One downloader run. Returns its summary lists."""
         proc = self.start(**env)

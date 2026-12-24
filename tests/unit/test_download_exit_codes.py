@@ -1,0 +1,212 @@
+"""A download that failed, or is not complete, must not look like a success."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.php_platform import API, FILES, PHP_DIR, Platform
+
+REPO = Path(__file__).resolve().parents[2]
+LINK = "https://school.example/courses/take/demo"
+
+
+@pytest.fixture
+def platform(php, tmp_path):
+    running = Platform(tmp_path / "platform", php)
+    for number in (1, 2, 3):
+        running.add("Pdf", number, {"pdf": {"url": f"https://{FILES}/{number}.pdf"}})
+        running.routes[f"{FILES}/{number}.pdf"] = (200, b"whole file")
+    ids = [item["id"] for item in running.contents]
+    running.course = {
+        "course": {"slug": "demo"},
+        "chapters": [{"name": "One", "content_ids": ids}],
+        "contents": running.contents,
+    }
+    running.routes[f"{API}/courses/demo"] = (200, running.course)
+    yield running
+    running.listener.close()
+
+
+def test_complete_download_ends_with_0(platform):
+    assert platform.run_script(LINK) == 0, platform.output
+    assert sorted(platform.files()) == ["1.pdf", "2.pdf", "3.pdf", "demo.json"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param((401, {"error": "not signed in"}), id="signed-out"),
+        pytest.param((200, {"error": "not signed in"}), id="error-with-200"),
+        pytest.param((200, b"<html>Sign in</html>"), id="login-page"),
+        pytest.param((500, b""), id="empty"),
+        pytest.param((200, {"message": "hello"}), id="no-course"),
+        pytest.param((200, b"null"), id="null"),
+    ],
+)
+def test_course_that_cannot_be_read_ends_with_1(platform, answer):
+    assert platform.run_script(LINK) == 0, platform.output
+    before = platform.files()
+    platform.routes[f"{API}/courses/demo"] = answer
+    assert platform.run_script(LINK) == 1, platform.output
+    assert "Error: " in platform.output and "Download complete" not in platform.output
+    assert platform.files() == before
+
+
+def test_course_answer_with_an_error_status_is_not_used(platform):
+    platform.routes[f"{API}/courses/demo"] = (503, platform.course)
+    assert platform.run_script(LINK) == 1, platform.output
+    assert platform.files() == {}
+
+
+def test_failed_item_ends_with_1_after_the_others_are_there(platform):
+    platform.routes[f"{FILES}/2.pdf"] = (404, b"gone")
+    assert platform.run_script(LINK) == 1, platform.output
+    assert sorted(platform.files()) == ["1.pdf", "3.pdf", "demo.json"]
+    platform.routes[f"{FILES}/2.pdf"] = (200, b"whole file")
+    assert platform.run_script(LINK) == 0, platform.output
+
+
+def test_course_data_that_cannot_be_saved_ends_with_1(platform):
+    (platform.course_dir / "demo.json").mkdir()
+    assert platform.run_script(LINK) == 1, platform.output
+
+
+@pytest.mark.parametrize("missing", ["CLIENT_DATE", "COOKIE_DATA"])
+def test_missing_session_ends_with_1(platform, missing):
+    assert platform.run_script(LINK, **{missing: ""}) == 1, platform.output
+    assert platform.asked == []
+
+
+@pytest.mark.parametrize(
+    "args", [[], [""], ["demo"], ["/courses/demo"], ["https://school.example"]]
+)
+def test_no_usable_link_ends_with_1(platform, args):
+    assert platform.run_script(*args) == 1, platform.output
+    assert "Fetching course data" not in platform.output
+
+
+def test_link_with_a_query_is_the_same_course(platform):
+    assert platform.run_script(LINK + "?a=1&b=2") == 0, platform.output
+
+
+@pytest.mark.parametrize("content", [None, "{", '{"course": {}}'])
+def test_unusable_course_file_ends_with_1(platform, content):
+    file = platform.folder / "selected.json"
+    if content is not None:
+        file.write_text(content)
+    assert platform.run_script("--json", str(file)) == 1, platform.output
+
+
+def test_failed_item_of_a_course_file_ends_with_1(platform):
+    file = platform.folder / "selected.json"
+    file.write_text(json.dumps(platform.course))
+    platform.routes.clear()
+    assert platform.run_script("--json", str(file)) == 1, platform.output
+    assert "FAILED ITEMS (3)" in platform.output
+
+
+@pytest.mark.parametrize(
+    "name, arguments",
+    [
+        ("compose.yaml", ["${COURSE_LINK}"]),
+        ("compose.selective.yaml", ["--json", "/app/scripts/course.json"]),
+    ],
+)
+def test_no_shell_reads_the_link_in_the_container(name, arguments):
+    service = yaml.safe_load((PHP_DIR / name).read_text())["services"]["thinkidownloader"]
+    assert service["command"] == ["php", "/app/scripts/thinkidownloader3.php", *arguments]
+
+
+START = """
+import sys, types
+for name in ("inquirer", "markdown", "PyPDF2", "weasyprint"):
+    sys.modules[name] = types.SimpleNamespace(HTML=None, errors=None)
+import thinkiplex.main as main
+sys.exit(main.main())
+"""
+# Like Docker: without the option, the exit code of the container is lost.
+DOCKER = """#!/bin/sh
+echo "$@" >> "$CALLS"
+case "$*" in *"--exit-code-from thinkidownloader"*) exit "$CONTAINER_EXIT";; esac
+"""
+
+
+class Program:
+    def __init__(self, base: Path) -> None:
+        self.base, self.course = base, base / "data/courses/demo"
+        video = self.course / "downloads/1. one/1.first-lesson/first.mp4"
+        video.parent.mkdir(parents=True)
+        video.write_text("video")
+        (self.course / "demo.json").write_text('{"chapters": [{"name": "One"}]}')
+        (base / "thinkiplex/downloader").mkdir(parents=True)
+        (base / "thinkiplex/downloader/php").symlink_to(PHP_DIR)
+        (base / "bin").mkdir()
+        self.tool("ffmpeg", '#!/bin/sh\nfor last; do :; done\necho video > "$last"\n')
+        self.tool("docker", DOCKER)
+
+    def tool(self, name: str, text: str) -> None:
+        (self.base / "bin" / name).write_text(text)
+        (self.base / "bin" / name).chmod(0o755)
+
+    def run(self, *options: str, container_exit: int = 0, **config) -> int:
+        file = self.base / "config/thinkiplex.yaml"
+        file.parent.mkdir(exist_ok=True)
+        course = {"course_link": LINK, "client_date": "date", "cookie_data": "cookie", **config}
+        file.write_text(json.dumps({"global": {"base_dir": "."}, "courses": {"demo": course}}))
+        done = subprocess.run(
+            [sys.executable, "-c", START, "--course", "demo", *options],
+            cwd=self.base, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+            env={"PATH": f"{self.base / 'bin'}:/usr/bin:/bin", "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
+                 "CALLS": str(self.base / "calls"), "CONTAINER_EXIT": str(container_exit)},
+        )  # fmt: skip
+        self.output = done.stdout
+        return done.returncode
+
+    def downloads(self) -> int:
+        calls = self.base / "calls"
+        return len(calls.read_text().splitlines()) if calls.exists() else 0
+
+    def in_plex(self) -> int:
+        return len(list(self.course.glob("plex/home-video/*/*/*.mp4")))
+
+
+@pytest.fixture
+def program(tmp_path):
+    return Program(tmp_path)
+
+
+@pytest.mark.parametrize("config", [{}, {"run_downloader": True}])
+def test_failed_download_ends_with_1_and_the_rest_reaches_plex(program, config):
+    assert program.run(container_exit=1, **config) == 1, program.output
+    assert program.in_plex() == 1
+    assert "Docker download completed successfully" not in program.output
+    assert program.run(container_exit=0, **config) == 0, program.output
+
+
+def test_missing_docker_ends_with_1(program):
+    (program.base / "bin/docker").unlink()
+    assert program.run() == 1, program.output
+    assert program.in_plex() == 1
+
+
+@pytest.mark.parametrize(
+    "options, config, downloads",
+    [
+        ([], {}, 1),
+        ([], {"run_downloader": True}, 1),
+        ([], {"run_downloader": False}, 0),
+        (["--run-downloader"], {"run_downloader": False}, 1),
+        (["--skip-downloader"], {"run_downloader": True}, 0),
+        (["--skip-downloader"], {}, 0),
+        (["--run-downloader", "--skip-downloader"], {}, 0),
+    ],
+)
+def test_download_runs_only_when_asked(program, options, config, downloads):
+    assert program.run(*options, **config) == 0, program.output
+    assert (program.downloads(), program.in_plex()) == (downloads, 1)

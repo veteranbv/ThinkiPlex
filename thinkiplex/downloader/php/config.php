@@ -14,5 +14,7 @@ if(!extension_loaded('mbstring'))
 	$msg .= 'Mbstring extension not enabled. Remove ; from php.ini config in the line ;extension=mbstring\n';
 if(!extension_loaded('openssl'))
 	$msg .= 'Openssl not enabled in php.ini\n';
-if($msg != '')
-    die($msg);
+if($msg != '') {
+    echo $msg;
+    exit(1);
+}

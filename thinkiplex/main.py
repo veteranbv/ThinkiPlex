@@ -713,42 +713,21 @@ def main() -> int:
         logger.warning("The downloader may not work correctly without authentication data.")
         logger.warning("Use the --update-auth option to update authentication data.")
 
-    # Determine whether to run the downloader
-    run_downloader = course_config.get("run_downloader", False)
-    if args.run_downloader:
-        run_downloader = True
-    if args.skip_downloader:
-        run_downloader = False
-
-    # Always check for updates using Docker
-    if run_downloader:
-        # Run the full downloader
+    # Download what is new
+    download = args.run_downloader or course_config.get("run_downloader", True)
+    downloaded = True
+    if download and not args.skip_downloader:
         logger.info(f"Downloading course with Docker: {course_name}")
-        success = run_php_downloader_docker(
+        downloaded = run_php_downloader_docker(
             client_date=client_date,
             cookie_data=cookie_data,
             video_quality=video_download_quality,
             course_link=course_link,
-            check_updates_only=False,
             course_name=course_name,
         )
-        if not success:
-            logger.error("Docker downloader failed.")
-            return 1
-    else:
-        # Just check for updates without downloading
-        logger.info(f"Checking for updates with Docker: {course_name}")
-        success = run_php_downloader_docker(
-            client_date=client_date,
-            cookie_data=cookie_data,
-            video_quality=video_download_quality,
-            course_link=course_link,
-            check_updates_only=True,
-            course_name=course_name,
-        )
-        if not success:
-            logger.warning("Docker update check failed.")
-            logger.warning("Continuing with existing course data.")
+        if not downloaded:
+            logger.error("The download failed or is not complete. The output above says why.")
+            logger.warning("Continuing with what is already there.")
 
     # Put the course into Plex
     videos = not args.skip_organize
@@ -806,7 +785,7 @@ def main() -> int:
             return 1
 
     logger.info(f"Processing of course {course_name} completed.")
-    return 0 if in_plex else 1
+    return 0 if downloaded and in_plex else 1
 
 
 def interactive_menu_transcription() -> None:

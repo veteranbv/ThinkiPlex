@@ -14,11 +14,9 @@ services:
       - COOKIE_DATA=${COOKIE_DATA}
       - VIDEO_DOWNLOAD_QUALITY=${VIDEO_DOWNLOAD_QUALITY}
       - COURSE_NAME=${COURSE_NAME}
-      - CHECK_UPDATES_ONLY=${CHECK_UPDATES_ONLY}
       - TARGET_DIR=${TARGET_DIR:-/app/data}
     volumes:
       - .:/app/scripts
       - ${TARGET_DIR:-/app/data}:${TARGET_DIR:-/app/data}
       - ${JSON_FILE:-/app/course.json}:/app/scripts/course.json
-    command: >
-      sh -c "php /app/scripts/thinkidownloader3.php --json /app/scripts/course.json"
+    command: ["php", "/app/scripts/thinkidownloader3.php", "--json", "/app/scripts/course.json"]
