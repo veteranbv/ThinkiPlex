@@ -20,7 +20,8 @@ if ($pwd != $target_dir) {
 $download_stats = [
 	'new_items' => [],
 	'skipped_items' => [],
-	'updated_items' => []
+	'updated_items' => [],
+	'failed_items' => []
 ];
 
 error_reporting(E_ALL); //Enable error reporting to see any issues
@@ -116,8 +117,16 @@ function display_download_summary() {
 		echo "  • " . count($download_stats['skipped_items']) . " items were already downloaded and up-to-date" . PHP_EOL;
 	}
 
+	if (count($download_stats['failed_items']) > 0) {
+		echo PHP_EOL . "❌ FAILED ITEMS (" . count($download_stats['failed_items']) . "), tried again on the next run:" . PHP_EOL;
+		foreach ($download_stats['failed_items'] as $item) {
+			echo "  • " . $item . PHP_EOL;
+		}
+	}
+
 	echo PHP_EOL . "Download complete! " .
 		 (count($download_stats['new_items']) + count($download_stats['updated_items'])) .
-		 " items downloaded, " . count($download_stats['skipped_items']) . " items skipped." . PHP_EOL;
+		 " items downloaded, " . count($download_stats['skipped_items']) . " items skipped, " .
+		 count($download_stats['failed_items']) . " failed." . PHP_EOL;
 }
 ?>
