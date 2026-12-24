@@ -53,7 +53,7 @@ UpdateSourceVideo ==
 
 \* Begin a sync pass; stray hidden temp files in output_dir are ignored, and
 \* removed once they are a day old, which is not modelled.
-StartSyncRun == \* thinkiplex/organizer/audio.py:634-649
+StartSyncRun == \* thinkiplex/organizer/audio.py:623-638
     /\ phase \in {"idle", "done", "failed"}
     /\ runs < MaxRuns
     /\ phase' = "checking_file"
@@ -62,7 +62,7 @@ StartSyncRun == \* thinkiplex/organizer/audio.py:634-649
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, faultsLeft>>
 
 \* Per-file freshness check skips ONLY when exact target file exists and matches sourceVer.
-PerFileFreshSkip == \* thinkiplex/organizer/audio.py:655-674
+PerFileFreshSkip == \* thinkiplex/organizer/audio.py:644-663
     /\ phase = "checking_file"
     /\ destState = sourceVer
     /\ phase' = "done"
@@ -70,7 +70,7 @@ PerFileFreshSkip == \* thinkiplex/organizer/audio.py:655-674
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, faultsLeft>>
 
 \* Target is absent or stale (destState /= sourceVer): allocate unique sibling temp file.
-AllocateStagedTemp == \* thinkiplex/organizer/audio.py:677-683
+AllocateStagedTemp == \* thinkiplex/organizer/audio.py:666-672
     /\ phase = "checking_file"
     /\ destState /= sourceVer
     /\ phase' = "staging_output"
@@ -78,7 +78,7 @@ AllocateStagedTemp == \* thinkiplex/organizer/audio.py:677-683
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg writes complete valid output into staged sibling temp file.
-FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:710-715
+FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:699-704
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ phase' = "verifying_output"
@@ -86,7 +86,7 @@ FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:710-715
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg exits 0 but leaves an empty staged file (caught by size check).
-FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:717-718
+FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:706-707
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ faultsLeft > 0
@@ -95,7 +95,7 @@ FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:717-718
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, lastRunSucceeded>>
 
 \* ffmpeg fails with non-zero exit; finally removes staged temp file and preserves destState.
-FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:725-732
+FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:714-721
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -105,7 +105,7 @@ FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:725-732
 
 \* Unhandled process crash (SIGKILL) mid-ffmpeg leaves a hidden orphan temp file,
 \* never corrupting destState.
-CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:710-715
+CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:699-704
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -115,7 +115,7 @@ CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:710-715
     /\ UNCHANGED <<sourceVer, destState, runs, lastRunSucceeded>>
 
 \* Empty staged file is rejected before os.replace and unlinked in finally.
-RejectEmptyStaged == \* thinkiplex/organizer/audio.py:717-732
+RejectEmptyStaged == \* thinkiplex/organizer/audio.py:706-721
     /\ phase = "verifying_output"
     /\ stagedState = "empty"
     /\ phase' = "failed"
@@ -123,7 +123,7 @@ RejectEmptyStaged == \* thinkiplex/organizer/audio.py:717-732
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* Verified non-empty staged file atomically replaces output_file (os.replace).
-AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:720-721
+AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:709-710
     /\ phase = "verifying_output"
     /\ stagedState \in {"v1", "v2"}
     /\ phase' = "done"
