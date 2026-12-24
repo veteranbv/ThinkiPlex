@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import List, Optional, Union
 
 import PyPDF2
 
@@ -19,6 +19,7 @@ from .converters import (
     convert_html_to_pdf,
     convert_markdown_to_pdf,
     convert_text_to_pdf,
+    count_pages,
     merge_pdfs,
     normalize_pdf_page_size,
 )
@@ -29,6 +30,11 @@ from .formatter import (
 )
 
 logger = get_logger()
+
+# divider_0001.pdf or 0001_0000_0000_handbook.pdf, also after normalizing (norm_001_...)
+CONTENT_NAME = re.compile(
+    r"(?:norm_\d+_)?(?:divider_(?P<module>\d+)\.pdf|\d{4}_\d{4}_\d{4}_(?P<file>.+))", re.DOTALL
+)
 
 
 class PDFGenerator:
@@ -42,6 +48,9 @@ class PDFGenerator:
         """
         self.config = Config(config_file or "config/thinkiplex.yaml")
         self.temp_dir = Path(tempfile.mkdtemp())
+        # Files that are not in the PDF: ones with an error, and ones of another type
+        self.failed_files: List[str] = []
+        self.other_files: List[Path] = []
         logger.info(f"Created temporary directory: {self.temp_dir}")
 
     def __del__(self) -> None:
@@ -227,108 +236,24 @@ class PDFGenerator:
                     logger.warning(f"Error normalizing PDF {pdf_file}: {e}")
                     normalized_content_pdfs.append(pdf_file)  # Use original if normalization fails
             
-            # Create temporary PDF without TOC to get page numbers
-            logger.info("Creating temporary PDF to determine page numbers")
-            temp_merged_path = self.temp_dir / "temp_merged.pdf"
-            temp_pdf_files = [title_page] + normalized_content_pdfs
-            self._merge_pdf_files(temp_pdf_files, temp_merged_path)
-            
-            # Get page numbers for TOC entries
-            logger.info("Extracting page numbers for TOC")
-            # Generate TOC sections directly from content files (bypassing page number extraction)
-            # We'll set page numbers manually
-            toc_sections = []
-            current_page = 3  # Start after cover (1) and TOC (2)
-
-            # Scan through files to build TOC with page numbers
-            for pdf_file in normalized_content_pdfs:
-                filename = Path(pdf_file).name
-                
-                # Skip divider pages in the TOC but count them for page numbers
-                if "divider_" in filename:
-                    # Extract module number
-                    module_match = re.search(r"divider_(\d+)", filename)
-                    if module_match:
-                        module_num = int(module_match.group(1))
-                        module_name = self._clean_name(f"Module {module_num}")
-                        
-                        # Try to find the real module name from the file system
-                        course_id = None
-                        for key in self.config.config:
-                            if key.startswith("course:"):
-                                course_id = key.split(":")[1]
-                                break
-                        
-                        if course_id:
-                            downloads_dir = Path.cwd() / "data" / "courses" / course_id / "downloads"
-                            if downloads_dir.exists():
-                                for dir_path in downloads_dir.iterdir():
-                                    if dir_path.is_dir():
-                                        match = re.match(r"^(\d+)\.", dir_path.name)
-                                        if match and int(match.group(1)) == module_num:
-                                            module_name = self._clean_name(dir_path.name)
-                                            break
-                        
-                        # Add module section to TOC
-                        toc_sections.append({
-                            "title": module_name,
-                            "level": 0,
-                            "page": str(current_page)
-                        })
-                    current_page += 1
-                    continue
-                
-                # For content files
-                # Try to parse the filename to extract module info and title
-                if "norm_" in filename:
-                    # Handles normalized filenames like norm_001_0002_0003_0000_original.pdf
-                    parts = filename.split("_")
-                    if len(parts) >= 5:
-                        try:
-                            # Get original filename (last part or parts) - handle special cases
-                            filename_part = parts[-1] if len(parts) > 4 else filename
-                            title = self._extract_title_from_filename(filename_part)
-                            
-                            # Add content entry to TOC
-                            toc_sections.append({
-                                "title": title,
-                                "level": 1,
-                                "page": str(current_page)
-                            })
-                        except Exception as e:
-                            # In case of parsing error, add a simple entry
-                            logger.warning(f"Error parsing filename for TOC: {e}")
-                            toc_sections.append({
-                                "title": Path(filename).stem,
-                                "level": 1,
-                                "page": str(current_page)
-                            })
-                else:
-                    # Original format: 0001_0001_0000_filename.pdf
-                    parts = filename.split("_", 3)
-                    if len(parts) >= 3:
-                        original_filename = parts[3] if len(parts) > 3 else ""
-                        title = self._extract_title_from_filename(original_filename)
-                        
-                        toc_sections.append({
-                            "title": title,
-                            "level": 1,
-                            "page": str(current_page)
-                        })
-                
-                current_page += 1
-            
-            # Use the manually generated TOC with page numbers
-            toc_sections_with_pages = toc_sections
-            
-            # Generate table of contents with page numbers
+            # The contents come before the listed pages, so their own length counts too
             logger.info("Generating table of contents with page numbers")
-            toc_page = create_toc_page(
-                sections=toc_sections_with_pages,
-                output_file=self.temp_dir / "01_toc_page.pdf",
-                course_name=course_name
-            )
-            
+            toc_page = self.temp_dir / "01_toc_page.pdf"
+            cover_length = count_pages(title_page)
+            toc_length = 1
+            while True:
+                bookmarks = self._create_bookmarks(
+                    normalized_content_pdfs, first_page=cover_length + toc_length
+                )
+                create_toc_page(
+                    sections=[{**entry, "page": str(entry["page"] + 1)} for entry in bookmarks],
+                    output_file=toc_page,
+                    course_name=course_name,
+                )
+                if count_pages(toc_page) <= toc_length:
+                    break
+                toc_length = count_pages(toc_page)
+
             # Merge final PDF with updated TOC
             all_pdf_files = [title_page, toc_page] + normalized_content_pdfs
             
@@ -348,7 +273,7 @@ class PDFGenerator:
                 all_normalized_pdfs = all_pdf_files  # Use originals if normalization fails
             
             # Merge all PDFs
-            output_path = self._merge_pdf_files(all_normalized_pdfs, output_file)
+            output_path = self._merge_pdf_files(all_normalized_pdfs, output_file, bookmarks)
             logger.info(f"Generated PDF: {output_path}")
 
             return output_path
@@ -478,144 +403,6 @@ class PDFGenerator:
             
         return pdf_files
         
-    def _generate_toc_sections(self, pdf_files: List[Union[str, Path]]) -> List[Dict[str, str]]:
-        """
-        Generate table of contents sections from PDF files.
-        
-        Args:
-            pdf_files: List of PDF file paths
-            
-        Returns:
-            List of dictionaries with section information for the TOC
-        """
-        toc_sections = []
-        current_module = None
-        
-        for pdf_file in pdf_files:
-            # Extract module info from filename
-            filename = Path(pdf_file).name
-            # Expected format: 0001_0001_0001_filename.pdf
-            parts = filename.split("_", 3)
-            if len(parts) >= 3:
-                module_num = int(parts[0])
-
-                # Get the original filename (last part)
-                original_filename = parts[3] if len(parts) > 3 else ""
-                
-                # Extract title from filename
-                title = self._extract_title_from_filename(original_filename)
-                
-                # Add module header if it's a new module
-                if current_module != module_num:
-                    # Find the module directory name
-                    module_dir_name = self._clean_name(f"Module {module_num}")
-                    
-                    # Try to find the real module name from the file system
-                    course_id = None
-                    for key in self.config.config:
-                        if key.startswith("course:"):
-                            course_id = key.split(":")[1]
-                            break
-                    
-                    if not course_id:
-                        course_id = "reclaiming-you-2025"  # Default fallback
-                        
-                    downloads_dir = Path.cwd() / "data" / "courses" / course_id / "downloads"
-                    for dir_path in downloads_dir.iterdir():
-                        if dir_path.is_dir():
-                            match = re.match(r"^(\d+)\.", dir_path.name)
-                            if match and int(match.group(1)) == module_num:
-                                module_dir_name = self._clean_name(dir_path.name)
-                                break
-                    
-                    # Add module section to TOC
-                    toc_sections.append({
-                        "title": module_dir_name,
-                        "level": 0,
-                        "page": "",  # Page numbers will be filled in later
-                        "filename": f"module_{module_num}",  # Used for page number lookup
-                    })
-                    current_module = module_num
-                
-                # Add the item to TOC
-                # Skip summaries for items that are just PDF versions of other files
-                if "summary" not in original_filename.lower():
-                    toc_sections.append({
-                        "title": title,
-                        "level": 1,
-                        "page": "",  # Page numbers will be filled in later
-                        "filename": Path(pdf_file).name,  # Used for page number lookup
-                    })
-        
-        return toc_sections
-        
-    def _add_page_numbers_to_toc(self, toc_sections: List[Dict[str, str]], pdf_path: Path) -> List[Dict[str, str]]:
-        """
-        Add page numbers to TOC sections based on the merged PDF.
-        
-        Args:
-            toc_sections: List of dictionaries with TOC sections
-            pdf_path: Path to the merged PDF file with page numbers
-            
-        Returns:
-            Updated TOC sections with page numbers
-        """
-        try:
-            # Open the merged PDF to get page numbers
-            with open(pdf_path, 'rb') as f:
-                reader = PyPDF2.PdfReader(f)
-                total_pages = len(reader.pages)
-                logger.info(f"PDF has {total_pages} pages")
-                
-                # Start counting from page 2 (after cover page)
-                current_page = 2  # Cover page is 1, TOC will be page 2 in the final PDF
-                
-                # Simple approach: assign sequential page numbers to content items
-                content_sections = []
-                module_sections = []
-                
-                # First pass - separate module headers and content items
-                for section in toc_sections:
-                    level = section.get("level", 0)
-                    if level == 0:
-                        module_sections.append(section)
-                    else:
-                        content_sections.append(section)
-                        # Assign page numbers to content items
-                        section["page"] = str(current_page)
-                        current_page += 1
-                
-                # Second pass - assign page numbers to module headers
-                # (point to the first content item in that module)
-                for module_section in module_sections:
-                    module_name = module_section.get("filename", "")
-                    if not module_name:
-                        continue
-                        
-                    # Extract module number
-                    module_match = re.match(r"module_(\d+)", module_name)
-                    if not module_match:
-                        continue
-                        
-                    module_num = module_match.group(1)
-                    
-                    # Find the first content item in this module
-                    for content_section in content_sections:
-                        content_filename = content_section.get("filename", "")
-                        # Check if the content filename starts with this module number
-                        if content_filename.startswith(f"{int(module_num):04d}_"):
-                            module_section["page"] = content_section["page"]
-                            break
-            
-            return toc_sections
-            
-        except Exception as e:
-            logger.error(f"Error adding page numbers to TOC: {e}")
-            # Log the traceback for debugging
-            import traceback
-            logger.error(traceback.format_exc())
-            return toc_sections
-    
     def _extract_title_from_filename(self, filename: str) -> str:
         """
         Extract a readable title from a filename.
@@ -642,7 +429,7 @@ class PDFGenerator:
             
             # Handle common patterns that indicate an ID or hash prefix
             # Remove random-looking alphanumeric prefixes like "q2jgdeessmmkkywkpvnz"
-            cleaned = re.sub(r"^[a-zA-Z0-9]{15,25}[\s_-]+", "", basename)
+            cleaned = re.sub(r"^(?=[a-zA-Z]*\d)[a-zA-Z0-9]{15,25}[\s_-]+", "", basename)
             
             # Remove common prefixes like numbers
             cleaned = re.sub(r"^\d+[\.-]", "", cleaned)
@@ -660,7 +447,7 @@ class PDFGenerator:
             cleaned = cleaned.replace("%e2%80%99s", "'s").replace("%e2%80%99", "'").replace("%e2%80%9c", "\"").replace("%e2%80%9d", "\"")
             
             # Remove common content indicators
-            cleaned = re.sub(r"(html?|pdf|md|markdown|text|summary)$", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s(html?|pdf|md|markdown|text|summary)$", "", cleaned, flags=re.IGNORECASE)
             
             # Remove week indicators
             cleaned = re.sub(r"\b(week|module)\s+\d+\b", "", cleaned, flags=re.IGNORECASE)
@@ -737,9 +524,11 @@ class PDFGenerator:
         ).replace(".txt", ".pdf")
 
         try:
-            # If it's already a PDF, just copy it
+            # Merging a single PDF finds out now if its pages can be read
             if file_path.suffix.lower() == ".pdf":
-                shutil.copy(file_path, output_file)
+                merge_pdfs([file_path], output_file)
+                if count_pages(output_file) == 0:
+                    raise ValueError("the file has no pages")
                 return output_file
 
             # Convert based on file type
@@ -756,14 +545,17 @@ class PDFGenerator:
                 return output_file
 
             logger.warning(f"Unsupported file type: {file_path.suffix} for {file_path}")
+            self.other_files.append(file_path)
             return None
 
         except Exception as e:
             logger.error(f"Error converting file to PDF: {e}")
+            reason = str(e) or f"cannot be read ({type(e).__name__})"
+            self.failed_files.append(f"{file_path}: {reason}")
             return None
 
     def _merge_pdf_files(
-        self, pdf_files: List[Union[str, Path]], output_file: Union[str, Path]
+        self, pdf_files: List[Union[str, Path]], output_file: Union[str, Path], bookmarks: List[dict]
     ) -> Path:
         """
         Merge PDF files into a single PDF with bookmarks.
@@ -771,6 +563,7 @@ class PDFGenerator:
         Args:
             pdf_files: List of PDF file paths
             output_file: Output file path
+            bookmarks: List of entries with title, level, and page number (from 0)
 
         Returns:
             Path to the merged PDF file
@@ -789,9 +582,6 @@ class PDFGenerator:
         if len(pdf_files) > 15:
             print(f"  ... and {len(pdf_files) - 15} more files ...")
 
-        # Extract bookmark information
-        bookmarks = self._create_bookmarks_from_files(pdf_files)
-
         # Merge the PDFs in batches to avoid memory issues
         try:
             # Create a temporary directory for batch processing
@@ -808,16 +598,11 @@ class PDFGenerator:
                     batch_output = temp_dir_path / f"batch_{i // batch_size}.pdf"
 
                     logger.info(f"Merging batch {i // batch_size + 1} with {len(batch)} files")
-                    try:
-                        # Merge this batch
-                        merge_pdfs(batch, batch_output)
-                        batch_files.append(batch_output)
-                        logger.info(
-                            f"Successfully merged batch {i // batch_size + 1} to {batch_output}"
-                        )
-                    except Exception as e:
-                        logger.error(f"Error merging batch {i // batch_size + 1}: {e}")
-                        # Continue with the next batch
+                    merge_pdfs(batch, batch_output)
+                    batch_files.append(batch_output)
+                    logger.info(
+                        f"Successfully merged batch {i // batch_size + 1} to {batch_output}"
+                    )
 
                 # Now merge all the batch files
                 if batch_files:
@@ -854,101 +639,30 @@ class PDFGenerator:
                 logger.error(f"Fallback merge also failed: {fallback_error}")
                 raise
                 
-    def _create_bookmarks_from_files(self, pdf_files: List[Union[str, Path]]) -> List[dict]:
+    def _create_bookmarks(self, pdf_files: List[Union[str, Path]], first_page: int) -> List[dict]:
         """
-        Create bookmark entries from PDF file paths.
-        
+        List the modules and files with the page on which each one starts.
+
         Args:
-            pdf_files: List of PDF file paths
-            
+            pdf_files: List of PDF file paths, in the order of the final PDF
+            first_page: Number of pages before the first file
+
         Returns:
-            List of bookmark entries with title, level, and page number
+            List of entries with title, level, and page number (from 0)
         """
         bookmarks = []
-        current_page = 0
-
+        page = first_page
         for pdf_file in pdf_files:
-            filename = Path(pdf_file).name
-            
-            # Skip the first two files (cover and TOC)
-            if "title_page" in filename or "toc_page" in filename:
-                current_page += 1
-                continue
-                
-            # Check if this is a module divider - handle both normalized and raw files
-            if "divider_" in filename:
-                # Extract module number, handling both formats:
-                # - divider_0001.pdf
-                # - norm_123_divider_0001.pdf
-                if filename.startswith("divider_"):
-                    module_match = re.search(r"divider_(\d+)", filename)
-                else:
-                    module_match = re.search(r"divider_(\d+)", filename)
-                
-                if module_match:
-                    module_num = int(module_match.group(1))
-                    module_name = self._clean_name(f"Module {module_num}")
-                    
-                    # Add module bookmark
-                    bookmarks.append({
-                        "title": module_name,
-                        "level": 0,
-                        "page": current_page
-                    })
-                current_page += 1
-                continue
-
-            # Normal content file - handle normalized filenames
-            # Extract the module number from the path
-            if "norm_" in filename:
-                # Format: norm_001_0002_0001_0000_filename.pdf
-                parts = filename.split("_")
-                # Skip the norm prefix and index
-                if len(parts) >= 4:
-                    try:
-                        module_num = int(parts[2])  # Module number is after the norm index
-                    except ValueError:
-                        # If we can't parse the module number, skip this file
-                        current_page += 1
-                        continue
-                else:
-                    # If the filename doesn't have enough parts, skip it
-                    current_page += 1
-                    continue
-            else:
-                # Original format: 0002_0001_0000_filename.pdf
-                parts = filename.split("_", 3)
-                if len(parts) < 3:
-                    # If the filename doesn't have enough parts, skip it
-                    current_page += 1
-                    continue
-                
-                try:
-                    module_num = int(parts[0])
-                except ValueError:
-                    # If we can't parse the module number, skip this file
-                    current_page += 1
-                    continue
-            
-            # Get the original filename (last part)
-            if len(parts) > 3:
-                original_filename = parts[-1]  # Use the last part as the original filename
-            else:
-                original_filename = filename
-                
-            title = self._extract_title_from_filename(original_filename)
-            
-            # Add content bookmark
-            bookmarks.append({
-                "title": title,
-                "level": 1,
-                "page": current_page
-            })
-            
-            current_page += 1
-        
+            match = CONTENT_NAME.match(Path(pdf_file).name)
+            if match and match["module"]:
+                title = self._clean_name(f"Module {int(match['module'])}")
+                bookmarks.append({"title": title, "level": 0, "page": page})
+            elif match:
+                title = self._extract_title_from_filename(match["file"])
+                bookmarks.append({"title": title, "level": 1, "page": page})
+            page += count_pages(pdf_file)
         return bookmarks
-    
+
     def _add_bookmarks_to_pdf(self, pdf_path: Path, bookmarks: List[dict]) -> None:
         """
         Add bookmarks to an existing PDF file.
@@ -1136,6 +850,10 @@ class PDFGenerator:
         audio_extensions = {".mp3", ".wav", ".aac", ".ogg", ".flac", ".m4a"}
         excluded_extensions = video_extensions.union(audio_extensions)
         
+        # Hidden files belong to the system or to ThinkiPlex itself
+        if file_path.name.startswith("."):
+            return True
+
         # Check if file is in or under a transcripts directory
         if "transcripts" in file_path.parts:
             return True

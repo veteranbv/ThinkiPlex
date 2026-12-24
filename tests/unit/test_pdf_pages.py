@@ -1,0 +1,217 @@
+"""The course PDF must say where each file is and which files it lacks."""
+
+from __future__ import annotations
+
+import re
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+import PyPDF2
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+from weasyprint import HTML
+
+from thinkiplex.pdf import generator
+
+with pytest.MonkeyPatch.context() as without_menu:
+    # The command line needs this to start, but not to make a PDF.
+    without_menu.setitem(sys.modules, "inquirer", types.SimpleNamespace(errors=None))
+    from thinkiplex.main import generate_pdf
+
+
+def write_pdf(path: Path, marker: str, pages: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    page = "<p style='break-after: page'>{} {}</p>"
+    HTML(string="".join(page.format(marker, n + 1) for n in range(pages))).write_pdf(path)
+
+
+def rewrite(path: Path, password: str = "") -> None:
+    """Write a PDF again without compression, and with a password if there is one."""
+    writer = PyPDF2.PdfWriter()
+    writer.append_pages_from_reader(PyPDF2.PdfReader(path))
+    if password:
+        writer.encrypt(password, use_128bit=True)
+    with open(path, "wb") as file:
+        writer.write(file)
+
+
+@pytest.fixture
+def downloads(tmp_path, monkeypatch) -> Path:
+    use_folder(tmp_path, monkeypatch)
+    return tmp_path / "data/courses/demo/downloads"
+
+
+def use_folder(folder: Path, patch: pytest.MonkeyPatch) -> None:
+    class Config:
+        def __init__(self, _file):
+            self.config = {"global": {"base_dir": str(folder)}}
+
+        def get_course_config(self, _course):
+            return {"show_name": "Demo"}
+
+    patch.chdir(folder)
+    patch.setattr(generator, "Config", Config)
+
+
+def read(folder: Path) -> tuple[list[str], dict[str, int], dict[str, int]]:
+    """The text of every page, and the page of each title in the bookmarks and contents."""
+    reader = PyPDF2.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
+    pages = [page.extract_text() for page in reader.pages]
+
+    def walk(items) -> dict[str, int]:
+        found: dict[str, int] = {}
+        for item in items:
+            if isinstance(item, list):
+                found.update(walk(item))
+            else:
+                found[item.title] = reader.get_destination_page_number(item) + 1
+        return found
+
+    bookmarks = walk(reader.outline)
+    contents = " ".join(pages[1 : bookmarks["Module 1"] - 1])
+    listed = re.findall(r"(\d+)\s*(File [A-Za-z]+)", contents)
+    return pages, bookmarks, {title: int(page) for page, title in listed}
+
+
+def test_contents_and_bookmarks_name_the_real_page(downloads, capsys):
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-X", 4)
+    write_pdf(downloads / "1. one/2.b/file-b.pdf", "MARK-B", 1)
+    (downloads / "2. two/1.c").mkdir(parents=True)
+    (downloads / "2. two/1.c/file-c.txt").write_text("MARK-C\n" * 150)
+    write_pdf(downloads / "2. two/2.d/file-d.pdf", "MARK-D", 2)
+    assert generate_pdf("demo") is True
+    pages, bookmarks, contents = read(downloads.parents[3])
+    first = [next(n for n, text in enumerate(pages, 1) if f"MARK-{x}" in text) for x in "XBCD"]
+    assert list(contents.values()) == first
+    assert first[:3] == [4, 8, 10] and first[3] > 11
+    assert bookmarks == {"Module 1": 3, "Module 2": 9, **contents}
+    assert "not in the PDF" not in capsys.readouterr().out
+
+
+def test_long_contents_count_their_own_pages(downloads):
+    names = [f"{a}{b}" for a in "wxyz" for b in "abcdefghijklmno"]
+    for number, name in enumerate(names):
+        write_pdf(downloads / f"1. one/{number + 1}.x/file-{name}.pdf", f"MARK-{name}.", 1)
+    assert generate_pdf("demo") is True
+    pages, bookmarks, contents = read(downloads.parents[3])
+    assert bookmarks["Module 1"] > 3
+    assert len(contents) == len(names)
+    for name in names:
+        page = contents[f"File {name.capitalize()}"]
+        assert page == bookmarks[f"File {name.capitalize()}"]
+        assert f"MARK-{name}." in pages[page - 1]
+
+
+@pytest.mark.parametrize(
+    "kind, reason",
+    [
+        ("locked", "not been decrypted"),
+        ("broken", "EOF marker not found"),
+        ("empty", "empty file"),
+        ("no pages", "the file has no pages"),
+        ("no content", "cannot be read (AssertionError)"),
+        ("latin-1", "can't decode"),
+    ],
+)
+def test_file_that_cannot_be_read_is_named(downloads, capsys, kind, reason):
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-X", 1)
+    write_pdf(downloads / "1. one/3.c/file-c.pdf", "MARK-C", 1)
+    bad = downloads / "1. one/2.b/file-b.pdf"
+    write_pdf(bad, "MARK-B", 2)
+    if kind == "locked":
+        rewrite(bad, password="secret")
+    elif kind == "broken":
+        bad.write_bytes(bad.read_bytes()[:200])
+    elif kind == "empty":
+        bad.write_bytes(b"")
+    elif kind == "no pages":
+        PyPDF2.PdfWriter().write(bad)
+    elif kind == "no content":
+        rewrite(bad)
+        bad.write_bytes(re.sub(rb"/Contents \d+ 0 R", b"/Contents 99 0 R", bad.read_bytes()))
+    else:
+        bad = bad.with_suffix(".html")
+        bad.write_bytes("<p>Caf\u00e9</p>".encode("latin-1"))
+        bad.with_suffix(".pdf").unlink()
+    assert generate_pdf("demo") is False
+    lines = [x for x in capsys.readouterr().out.splitlines() if f"1. one/2.b/{bad.name}: " in x]
+    assert len(lines) == 1 and reason in lines[0]
+    pages, bookmarks, contents = read(downloads.parents[3])
+    assert contents == {"File X": 4, "File C": 5}
+    assert "MARK-C" in pages[4]
+
+
+def test_only_unreadable_files(downloads, capsys):
+    bad = downloads / "1. one/1.a/file-x.pdf"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b"no pdf")
+    assert generate_pdf("demo") is False
+    assert "1. one/1.a/file-x.pdf: " in capsys.readouterr().out
+
+
+def test_other_file_types_are_named_and_are_no_error(downloads, capsys):
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-X", 1)
+    for name in ("sheet.xlsx", ".DS_Store", ".download_tracking", "talk.mp4"):
+        (downloads / "1. one/1.a" / name).write_bytes(b"x")
+    assert generate_pdf("demo") is True
+    out = capsys.readouterr().out
+    assert "1. one/1.a/sheet.xlsx" in out
+    assert ".DS_Store" not in out and ".download_tracking" not in out and "talk.mp4" not in out
+
+
+@pytest.mark.parametrize(
+    "name, title",
+    [
+        ("understanding-context.html", "Understanding Context"),
+        ("troubleshooting-the-router.pdf", "Troubleshooting the Router"),
+        ("q2jgdeessmmkkywkpvnz-handbook.pdf", "Handbook"),
+        ("my_first_steps.pdf", "My First Steps"),
+        ("intro_summary.md", "Intro"),
+    ],
+)
+def test_titles_keep_their_words(downloads, name, title):
+    write_pdf(downloads / f"1. one/1.a/{name}", "MARK-X", 1)
+    if not name.endswith(".pdf"):
+        (downloads / f"1. one/1.a/{name}").write_text("MARK-X")
+    assert generate_pdf("demo") is True
+    _, bookmarks, _ = read(downloads.parents[3])
+    assert list(bookmarks) == ["Module 1", title]
+
+
+@pytest.mark.property
+@settings(max_examples=12)
+@given(st.lists(st.lists(st.integers(0, 3), min_size=1, max_size=3), min_size=1, max_size=3))
+@example([[2, 1], [1]])
+@example([[0, 3], [0], [1]])
+def test_every_file_is_where_the_contents_say(modules):
+    """Each number is the page count of a file. Files with 0 pages cannot be read."""
+    with tempfile.TemporaryDirectory() as name, pytest.MonkeyPatch.context() as patch:
+        folder = Path(name).resolve()
+        use_folder(folder, patch)
+        good: list[str] = []
+        letters = iter("BCDEFGHIJ")
+        for number, sizes in enumerate(modules, 1):
+            for place, size in enumerate(sizes, 1):
+                letter = next(letters)
+                path = (
+                    folder / f"data/courses/demo/downloads/{number}. m/{place}.l/file-{letter}.pdf"
+                )
+                write_pdf(path, f"MARK-{letter}", max(size, 1))
+                if size:
+                    good.append(letter)
+                else:
+                    path.write_bytes(b"no pdf")
+        assert generate_pdf("demo") is all(size for sizes in modules for size in sizes)
+        patch.chdir("/")
+        if not good:
+            return
+        reader = PyPDF2.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
+        pages = [page.extract_text() for page in reader.pages]
+        contents = {t[-1]: int(p) for p, t in re.findall(r"(\d+)\s*(File [A-Z])", pages[1])}
+        assert contents == {
+            letter: next(n for n, text in enumerate(pages, 1) if f"MARK-{letter} 1" in text)
+            for letter in good
+        }
