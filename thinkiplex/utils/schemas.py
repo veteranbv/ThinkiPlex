@@ -6,10 +6,16 @@ This module provides Pydantic models for validating configuration.
 
 from typing import Dict, Optional
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, validator
 
 
-class CourseConfig(BaseModel):
+class _Section(BaseModel):
+    """Base for every section. Errors name the field, never its value: it may be a cookie."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+
+class CourseConfig(_Section):
     """Schema for a course configuration."""
     
     course_link: str = Field(..., description="URL to the Thinkific course")
@@ -38,7 +44,7 @@ class CourseConfig(BaseModel):
         return v
 
 
-class GlobalConfig(BaseModel):
+class GlobalConfig(_Section):
     """Schema for global configuration."""
     
     base_dir: str = Field(..., description="Base directory for ThinkiPlex")
@@ -63,7 +69,7 @@ class GlobalConfig(BaseModel):
         return v
 
 
-class ThinkiPlexConfig(BaseModel):
+class ThinkiPlexConfig(_Section):
     """Schema for the complete ThinkiPlex configuration."""
     
     global_config: GlobalConfig = Field(..., alias="global")

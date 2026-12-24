@@ -145,6 +145,7 @@ Thumbs.db
 # Secrets and credentials
 .env
 .env.*
+*.env
 !.env.example
 credentials.json
 *_credentials.json

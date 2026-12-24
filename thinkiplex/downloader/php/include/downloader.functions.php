@@ -602,9 +602,62 @@ function chapterwise_download($datas)
     }
 }
 
+// Thinkific's own player host. "videoproxy" lessons are fetched from it.
+const THINKIFIC_PLAYER_HOST = 'platform.thinkific.com';
+const MAX_REDIRECTS = 10;
+
+// The session headers for a URL, or none. Lessons can link to files on any
+// site, so only the course site and Thinkific's player get the cookie and
+// client date, and only over https.
+function session_headers($url)
+{
+    global $p, $clientdate, $cookiedata;
+    $parts = parse_url($url);
+    $host = strtolower($parts['host'] ?? '');
+    $trusted = [strtolower($p['host'] ?? ''), THINKIFIC_PLAYER_HOST];
+    if ($host === '' || !in_array($host, $trusted, true)
+        || strtolower($parts['scheme'] ?? '') !== 'https'
+        // Another parser could read a different host out of a URL like this.
+        || isset($parts['user'])) {
+        return [];
+    }
+    return [
+        'x-thinkific-client-date: ' . $clientdate,
+        'cookie: ' . $cookiedata,
+    ];
+}
+
+// GET a URL. Redirects are followed here, not by curl, so that each host on
+// the way is checked before it gets the session headers. With $file, the final
+// response is written there. Returns [body or success, HTTP status, error].
+function http_get($url, $headers, $options = [], $file = null)
+{
+    for ($hop = 0; ; $hop++) {
+        $process = curl_init(str_replace(' ', '%20', $url));
+        if ($file !== null) {
+            // Drop the body of the redirect before this one.
+            ftruncate($file, 0);
+            rewind($file);
+            $options[CURLOPT_FILE] = $file;
+        }
+        curl_setopt_array($process, [
+            CURLOPT_HTTPHEADER => array_merge($headers, session_headers($url)),
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+        ] + $options);
+        $result = curl_exec($process);
+        $next = curl_getinfo($process, CURLINFO_REDIRECT_URL);
+        if (!$next || $hop >= MAX_REDIRECTS) {
+            return [$result, curl_getinfo($process, CURLINFO_HTTP_CODE), curl_error($process)];
+        }
+        $url = $next;
+    }
+}
+
 function query($url)
 {
-    global $clientdate, $cookiedata;
     $headers = [];
 
     // Add required headers for new Thinkific security
@@ -623,54 +676,38 @@ function query($url)
     $headers[] = 'sec-ch-ua-mobile: ?0';
     $headers[] = 'sec-ch-ua-platform: "macOS"';
 
-    // Add the course-specific headers
-    $headers[] = 'x-thinkific-client-date: ' . $clientdate;
-    $headers[] = 'cookie: ' . $cookiedata;
-
     // Parse URL to get the host for referer
     $parsed_url = parse_url($url);
     $base_url = $parsed_url['scheme'] . '://' . $parsed_url['host'];
 
-    // Initialize cURL
-    $process = curl_init($url);
-    curl_setopt($process, CURLOPT_HTTPGET, true);  // Use GET instead of POST
-    curl_setopt($process, CURLOPT_HTTPHEADER, $headers);
-    curl_setopt($process, CURLOPT_HEADER, false);
-    curl_setopt($process, CURLOPT_ENCODING, 'gzip,deflate,br');
-    curl_setopt($process, CURLOPT_REFERER, $base_url);
-    curl_setopt($process, CURLOPT_TIMEOUT, 60);
-    curl_setopt($process, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($process, CURLOPT_SSL_VERIFYPEER, false);
-    curl_setopt($process, CURLOPT_SSL_VERIFYHOST, false);
-    curl_setopt($process, CURLOPT_FOLLOWLOCATION, true);
-
-    // Execute the request
-    $return = curl_exec($process);
-
-    // Get HTTP status code
-    $http_status = curl_getinfo($process, CURLINFO_HTTP_CODE);
+    [$return, $http_status, $error] = http_get($url, $headers, [
+        CURLOPT_ENCODING => 'gzip,deflate,br',
+        CURLOPT_REFERER => $base_url,
+        CURLOPT_TIMEOUT => 60,
+        CURLOPT_RETURNTRANSFER => true,
+    ]);
 
     // Debug information
     if ($http_status !== 200) {
         echo "HTTP Status: " . $http_status . PHP_EOL;
         echo "URL: " . $url . PHP_EOL;
         echo "Response: " . $return . PHP_EOL;
+        if ($error !== '') {
+            echo "Error: " . $error . PHP_EOL;
+        }
     }
 
-    curl_close($process);
     return $return;
 }
 
 function fdownload($url, $file_name = null)
 {
-    global $clientdate, $cookiedata;
     $referer = '';
     $headers[] = 'Accept-Encoding: gzip, deflate, br';
     $headers[] = 'Sec-Fetch-Mode: cors';
     $headers[] = 'Sec-Fetch-Site: same-origin';
     $headers[] = 'x-requested-with: XMLHttpRequest';
-    $headers[] = 'x-thinkific-client-date: ' . $clientdate;
-    $headers[] = 'cookie: ' . $cookiedata;
+    $headers = array_merge($headers, session_headers($url));
     $useragent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/78.0.3904.70 Safari/537.36';
     $process = curl_init($url);
     curl_setopt($process, CURLOPT_POST, 0);
@@ -678,8 +715,8 @@ function fdownload($url, $file_name = null)
     curl_setopt($process, CURLOPT_HEADER, 1);
     curl_setopt($process, CURLOPT_USERAGENT, $useragent);
     curl_setopt($process, CURLOPT_ENCODING, 'gzip,deflate,br');
-    curl_setopt($process, CURLOPT_SSL_VERIFYPEER, 0);
-    curl_setopt($process, CURLOPT_SSL_VERIFYHOST, 0);
+    curl_setopt($process, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($process, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($process, CURLOPT_REFERER, $referer);
     curl_setopt($process, CURLOPT_TIMEOUT, 60);
     curl_setopt($process, CURLOPT_RETURNTRANSFER, 1);
@@ -725,48 +762,32 @@ function fdownload($url, $file_name = null)
     //echo $downloadedFileContents." bytes downloaded.";
 }
 
-function downloadFileChunked($srcUrl, $dstName, $chunkSize = 1, $returnbytes = true)
+// Save a URL under $dstName unless that file exists. Returns the size, or false.
+function downloadFileChunked($srcUrl, $dstName)
 {
-    global $clientdate, $cookiedata;
     clearstatcache();
     if (file_exists($dstName)) {
         return;
     }
-    $http = array(
-        'request_fulluri' => 1,
-        'ignore_errors' => true,
-        'method' => 'GET',
-    );
-    $headers = array();
-    $headers[] = 'Accept-Encoding: gzip, deflate, br';
-    $headers[] = 'Sec-Fetch-Mode: cors';
-    $headers[] = 'Sec-Fetch-Site: cross-site';
-    $headers[] = 'x-requested-with: XMLHttpRequest';
-    $headers[] = 'x-thinkific-client-date: ' . $clientdate;
-    $headers[] = 'cookie: ' . $cookiedata;
-    $headers[] = 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/78.0.3904.70 Safari/537.36';
-    $http['header'] = $headers;
-    $context = stream_context_create(array('http' => $http));
-
-    $chunksize = $chunkSize * (1024 * 1024); // How many bytes per chunk. By default 1MB.
-    $data = '';
-    $bytesCount = 0;
-    $handle = fopen($srcUrl, 'rb', false, $context);
+    $headers = [
+        'Accept-Encoding: gzip, deflate, br',
+        'Sec-Fetch-Mode: cors',
+        'Sec-Fetch-Site: cross-site',
+        'x-requested-with: XMLHttpRequest',
+        'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/78.0.3904.70 Safari/537.36',
+    ];
     $fp = fopen($dstName, 'w');
-    if ($handle === false) {
+    // Media can take hours, so the limit is on silence, not on the total time.
+    [$ok, , $error] = http_get($srcUrl, $headers, [
+        CURLOPT_CONNECTTIMEOUT => 60,
+        CURLOPT_LOW_SPEED_LIMIT => 1,
+        CURLOPT_LOW_SPEED_TIME => 60,
+    ], $fp);
+    $size = fstat($fp)['size'];
+    fclose($fp);
+    if (!$ok) {
+        echo "Download failed: " . $error . PHP_EOL;
         return false;
     }
-    while (!feof($handle)) {
-        $data = fread($handle, $chunksize);
-        fwrite($fp, $data, strlen($data));
-        if ($returnbytes) {
-            $bytesCount += strlen($data);
-        }
-    }
-    $status = fclose($handle);
-    fclose($fp);
-    if ($returnbytes && $status) {
-        return $bytesCount; // Return number of bytes delivered like readfile() does.
-    }
-    return $status;
+    return $size;
 }
