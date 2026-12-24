@@ -53,7 +53,7 @@ UpdateSourceVideo ==
 
 \* Begin a sync pass; stray hidden temp files in output_dir are ignored, and
 \* removed once they are a day old, which is not modelled.
-StartSyncRun == \* thinkiplex/organizer/audio.py:635-650
+StartSyncRun == \* thinkiplex/organizer/audio.py:638-653
     /\ phase \in {"idle", "done", "failed"}
     /\ runs < MaxRuns
     /\ phase' = "checking_file"
@@ -62,7 +62,7 @@ StartSyncRun == \* thinkiplex/organizer/audio.py:635-650
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, faultsLeft>>
 
 \* Per-file freshness check skips ONLY when exact target file exists and matches sourceVer.
-PerFileFreshSkip == \* thinkiplex/organizer/audio.py:656-675
+PerFileFreshSkip == \* thinkiplex/organizer/audio.py:659-678
     /\ phase = "checking_file"
     /\ destState = sourceVer
     /\ phase' = "done"
@@ -70,7 +70,7 @@ PerFileFreshSkip == \* thinkiplex/organizer/audio.py:656-675
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, faultsLeft>>
 
 \* Target is absent or stale (destState /= sourceVer): allocate unique sibling temp file.
-AllocateStagedTemp == \* thinkiplex/organizer/audio.py:678-684
+AllocateStagedTemp == \* thinkiplex/organizer/audio.py:681-687
     /\ phase = "checking_file"
     /\ destState /= sourceVer
     /\ phase' = "staging_output"
@@ -78,7 +78,8 @@ AllocateStagedTemp == \* thinkiplex/organizer/audio.py:678-684
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg writes complete valid output into staged sibling temp file.
-FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:711-716
+\* This needs -nostdin: a "q" from the terminal ends ffmpeg early, also with exit code 0.
+FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:715-720
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ phase' = "verifying_output"
@@ -86,7 +87,7 @@ FfmpegWriteStagedOk == \* thinkiplex/organizer/audio.py:711-716
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* ffmpeg exits 0 but leaves an empty staged file (caught by size check).
-FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:718-719
+FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:722-723
     /\ phase = "staging_output"
     /\ stagedState = "empty"
     /\ faultsLeft > 0
@@ -95,7 +96,7 @@ FfmpegWriteStagedEmpty == \* thinkiplex/organizer/audio.py:718-719
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, lastRunSucceeded>>
 
 \* ffmpeg fails with non-zero exit; finally removes staged temp file and preserves destState.
-FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:726-733
+FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:730-737
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -105,7 +106,7 @@ FfmpegFailCleanup == \* thinkiplex/organizer/audio.py:726-733
 
 \* Unhandled process crash (SIGKILL) mid-ffmpeg leaves a hidden orphan temp file,
 \* never corrupting destState.
-CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:711-716
+CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:715-720
     /\ phase = "staging_output"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -115,7 +116,7 @@ CrashMidFfmpegLeavesStrayTemp == \* thinkiplex/organizer/audio.py:711-716
     /\ UNCHANGED <<sourceVer, destState, runs, lastRunSucceeded>>
 
 \* Empty staged file is rejected before os.replace and unlinked in finally.
-RejectEmptyStaged == \* thinkiplex/organizer/audio.py:718-733
+RejectEmptyStaged == \* thinkiplex/organizer/audio.py:722-737
     /\ phase = "verifying_output"
     /\ stagedState = "empty"
     /\ phase' = "failed"
@@ -123,7 +124,7 @@ RejectEmptyStaged == \* thinkiplex/organizer/audio.py:718-733
     /\ UNCHANGED <<sourceVer, destState, strayTemp, runs, faultsLeft, lastRunSucceeded>>
 
 \* Verified non-empty staged file atomically replaces output_file (os.replace).
-AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:721-722
+AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:725-726
     /\ phase = "verifying_output"
     /\ stagedState \in {"v1", "v2"}
     /\ phase' = "done"

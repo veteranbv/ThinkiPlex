@@ -424,6 +424,7 @@ def add_video_metadata(
     # Build the FFmpeg command
     cmd = [
         "ffmpeg",
+        "-nostdin",
         "-y",
         "-i",
         str(video_file),
@@ -485,6 +486,7 @@ def extract_audio_from_video(
     # Build the FFmpeg command
     cmd = [
         "ffmpeg",
+        "-nostdin",
         "-i",
         str(video_file),
         "-vn",
@@ -544,6 +546,7 @@ def convert_audio_file(
     # Build the FFmpeg command
     cmd = [
         "ffmpeg",
+        "-nostdin",
         "-i",
         str(input_file),
     ]
