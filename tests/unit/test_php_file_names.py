@@ -92,6 +92,7 @@ def test_long_names_of_one_item_stay_apart(platform):
         ("?", "page.html", "page.html"),
         ("Введение", "введение.html", "введение.html"),
         ("Intro & more", "intro-more.html", "intro-more.html"),
+        ("?" * 230 + "Introduction", "introduction.html", "introduction.html"),
         ("Café", "café.html", "caf.html"),  # The name since the first version, so an update finds it.
     ],
 )
@@ -101,6 +102,22 @@ def test_page_of_a_lesson_is_an_html_file(platform, name, lesson, multimedia):
     platform.run()
     files = {path.parent.name[0]: path.name for path in platform.course_dir.rglob("*.html")}
     assert files == {"1": lesson, "2": multimedia}
+
+
+@pytest.mark.parametrize(
+    "name, stem", [("Quiz 1.", "quiz-1."), ("?" * 230 + "Quiz", "quiz-"), ("...", "page-")]
+)
+def test_both_pages_of_a_quiz_are_saved(platform, name, stem):
+    platform.add("Quiz", 1, {"questions": [], "choices": []})["name"] = name
+    platform.run()
+    assert sorted(platform.files()) == [f"{stem}answers.html", f"{stem}questions.html"]
+
+
+def test_long_quiz_name_keeps_its_letters(platform):
+    platform.add("Quiz", 1, {"questions": [], "choices": []})["name"] = "?" * 230 + "q" * 250
+    platform.run()
+    answers, questions = sorted(platform.files())
+    assert answers == "q" * 222 + "-answers.html" and questions == "q" * 221 + "-questions.html"
 
 
 def test_run_stops_when_a_folder_cannot_be_opened(platform):

@@ -169,8 +169,14 @@ function course_api($path)
 // and a name like "..." leaves nothing to use.
 function page_name($name, $after = '.html')
 {
-    $name = filter_filename($name) === '' ? 'page' : $name;
-    return filter_filename(mb_strcut($name, 0, MAX_NAME_BYTES - strlen($after), 'UTF-8') . $after);
+    $clean = filter_filename($name);
+    $space = MAX_NAME_BYTES - strlen($after);
+    if ($clean === '') {
+        $name = 'page';
+    } elseif (strlen($clean) > $space) {
+        $name = mb_strcut($clean, 0, $space, 'UTF-8');
+    }
+    return filter_filename($name . $after);
 }
 
 // The addresses of the MP3 files in a page. An address can go on after ".mp3" with a
