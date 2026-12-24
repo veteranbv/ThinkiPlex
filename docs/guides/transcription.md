@@ -44,17 +44,17 @@ Configure Claude AI models and prompts in your `config/thinkiplex.yaml` file:
 ```yaml
 claude:
   models:
-    claude-3-7-sonnet-latest:
-      name: "Claude 3.7 Sonnet"
-      context_window: 200000
-      max_output_tokens: 8192
-      description: "Latest Claude model with hybrid reasoning capabilities"
+    claude-sonnet-5-6:
+      name: "Claude Sonnet 5.6"
+      context_window: 1000000
+      max_output_tokens: 64000
+      description: "Detailed summaries"
       is_default: true
-    claude-3-5-sonnet-latest:
-      name: "Claude 3.5 Sonnet"
-      context_window: 200000
-      max_output_tokens: 8192
-      description: "Enhanced reasoning and coding skills"
+    claude-haiku-5-5:
+      name: "Claude Haiku 5.5"
+      context_window: 1000000
+      max_output_tokens: 64000
+      description: "Faster and cheaper"
       is_default: false
 
   prompts:
@@ -84,7 +84,7 @@ See the [Configuration Guide](configuration.md) for more details.
 To transcribe and generate summaries for a course:
 
 ```bash
-python -m thinkiplex process course-name --transcribe
+python -m thinkiplex --course course-name --transcribe
 ```
 
 This will:
@@ -101,7 +101,7 @@ This will:
 Choose which Claude model to use for summaries:
 
 ```bash
-python -m thinkiplex process course-name --transcribe --claude-model claude-3-7-sonnet-latest
+python -m thinkiplex --course course-name --transcribe --claude-model claude-sonnet-5-6
 ```
 
 #### Disable Speaker Diarization
@@ -109,7 +109,7 @@ python -m thinkiplex process course-name --transcribe --claude-model claude-3-7-
 If you don't need speaker identification in transcripts:
 
 ```bash
-python -m thinkiplex process course-name --transcribe --no-diarization
+python -m thinkiplex --course course-name --transcribe --no-diarization
 ```
 
 #### Choose Prompt Type
@@ -117,7 +117,7 @@ python -m thinkiplex process course-name --transcribe --no-diarization
 Select different prompt types for different summary styles:
 
 ```bash
-python -m thinkiplex process course-name --transcribe --prompt-type course_notes
+python -m thinkiplex --course course-name --transcribe --prompt-type course_notes
 ```
 
 Available prompt types:
@@ -133,7 +133,7 @@ Available prompt types:
 To regenerate summaries for files that already have summaries:
 
 ```bash
-python -m thinkiplex process course-name --transcribe --reprocess-summaries
+python -m thinkiplex --course course-name --transcribe --reprocess-summaries
 ```
 
 This option is useful when:
@@ -142,14 +142,12 @@ This option is useful when:
 - You want to use a different prompt type
 - You want to regenerate summaries with improved AI models
 - You've made changes to the prompt templates
+- The summaries were made by an older version, which left the transcript out
 
 #### Process Specific Sessions
 
-Process only specific sessions of a course:
-
-```bash
-python -m thinkiplex process course-name --transcribe --sessions 1,2,3
-```
+Run `python -m thinkiplex`, choose the transcription menu and answer `y` when it
+asks whether to select specific download directories.
 
 ## Output Structure
 
@@ -186,7 +184,7 @@ If summaries are not being generated:
 
 1. Ensure your Anthropic API key is correctly set
 2. Verify that transcription files exist
-3. Check that the Claude model specified is available
+3. Check that the Claude model in `config/thinkiplex.yaml` is still available. Older sample configurations name retired models
 4. Review the logs for any API errors or rate limiting
 
 ## Best Practices

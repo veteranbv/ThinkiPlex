@@ -24,6 +24,17 @@ class AIProcessingError(Exception):
     pass
 
 
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _save(path: Path, text: str) -> None:
+    """Write the file in one step. The next run trusts it, so it must never be half done."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 class TranscriptionProcessor:
     """Processor for audio transcription and AI summary generation."""
 
@@ -97,7 +108,7 @@ class TranscriptionProcessor:
     def process_course_materials(
         self,
         course_name: str,
-        prompt_type: str,
+        prompt_type: Optional[str] = None,
         base_dir: Optional[Path] = None,
         diarization: bool = False,
         reprocess_summaries: bool = False,
@@ -106,8 +117,8 @@ class TranscriptionProcessor:
 
         Args:
             course_name: Name of the course
-            prompt_type: Type of prompt to use for AI summary
-            base_dir: Base directory for the course
+            prompt_type: Type of prompt to use for AI summary, or None for the default
+            base_dir: Directory with all courses (default: data/courses)
             diarization: Whether to use speaker diarization
             reprocess_summaries: Whether to reprocess existing summaries
 
@@ -115,7 +126,7 @@ class TranscriptionProcessor:
             Dictionary with results
         """
         logger.info(f"Processing course: {course_name}")
-        logger.info(f"Using prompt type: {prompt_type}")
+        logger.info(f"Using prompt type: {prompt_type or self.get_default_prompt_type()}")
         if reprocess_summaries:
             logger.info("Reprocessing existing summaries is enabled")
 
@@ -177,7 +188,7 @@ class TranscriptionProcessor:
     def process_download_directory(
         self,
         download_dir: Path,
-        prompt_type: str,
+        prompt_type: Optional[str],
         diarization: bool = False,
         reprocess_summaries: bool = False,
     ) -> Optional[Dict[str, Any]]:
@@ -227,27 +238,22 @@ class TranscriptionProcessor:
         transcript_file = transcripts_dir / f"{class_name}_transcript.txt"
         summary_file = summaries_dir / f"{class_name}_summary.md"
 
-        # Check if transcript already exists
-        if transcript_file.exists():
+        # An empty file is what an older version left when it was stopped
+        transcript_text = _read(transcript_file)
+        if transcript_text:
             logger.info(f"Transcript already exists for {class_name}, using existing file")
-            with open(transcript_file, "r", encoding="utf-8") as f:
-                transcript_text = f.read()
         else:
             # Transcribe the audio file
             logger.info(f"Transcribing audio file: {audio_file}")
             transcript_text = self.transcribe_audio(audio_file, diarization)
 
-            # Save the transcript
-            with open(transcript_file, "w", encoding="utf-8") as f:
-                f.write(transcript_text)
-
+            _save(transcript_file, transcript_text)
             logger.info(f"Saved transcript to {transcript_file}")
 
         # Check if summary already exists
-        if summary_file.exists() and not reprocess_summaries:
+        summary_text = _read(summary_file)
+        if summary_text and not reprocess_summaries:
             logger.info(f"Summary already exists for {class_name}, using existing file")
-            with open(summary_file, "r", encoding="utf-8") as f:
-                summary_text = f.read()
             return {
                 "class_name": class_name,
                 "transcript_file": str(transcript_file),
@@ -269,15 +275,13 @@ class TranscriptionProcessor:
         context = f"Class Name: {class_name}\n\n"
         if notes_text:
             context += f"Additional Notes:\n{notes_text}\n\n"
+        context += f"Transcript:\n{transcript_text}\n"
 
         # Generate AI summary
         logger.info(f"Generating AI summary for {class_name}")
         summary_text = self.claude_service.chunk_and_summarize(context, prompt_type)
 
-        # Save the summary
-        with open(summary_file, "w", encoding="utf-8") as f:
-            f.write(summary_text)
-
+        _save(summary_file, summary_text)
         logger.info(f"Saved summary to {summary_file}")
 
         return {

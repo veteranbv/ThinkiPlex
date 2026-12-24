@@ -212,17 +212,17 @@ ThinkiPlex includes powerful features for transcribing course content and genera
    ```yaml
    claude:
      models:
-       claude-3-7-sonnet-latest:
-         name: "Claude 3.7 Sonnet"
-         context_window: 200000
-         max_output_tokens: 8192
-         description: "Latest Claude model with hybrid reasoning capabilities"
+       claude-sonnet-5-6:
+         name: "Claude Sonnet 5.6"
+         context_window: 1000000
+         max_output_tokens: 64000
+         description: "Detailed summaries"
          is_default: true
-       claude-3-5-sonnet-latest:
-         name: "Claude 3.5 Sonnet"
-         context_window: 200000
-         max_output_tokens: 8192
-         description: "Enhanced reasoning and coding skills"
+       claude-haiku-5-5:
+         name: "Claude Haiku 5.5"
+         context_window: 1000000
+         max_output_tokens: 64000
+         description: "Faster and cheaper"
          is_default: false
 
      prompts:
@@ -257,7 +257,7 @@ You can generate transcriptions and summaries in several ways:
    python -m thinkiplex --course your-course-name --transcribe
 
    # Customize the Claude model and prompt type
-   python -m thinkiplex --course your-course-name --transcribe --claude-model claude-3-7-sonnet-latest --prompt-type comprehensive
+   python -m thinkiplex --course your-course-name --transcribe --claude-model claude-sonnet-5-6 --prompt-type comprehensive
 
    # Disable speaker diarization (not recommended for multi-speaker content)
    python -m thinkiplex --course your-course-name --transcribe --no-diarization
@@ -333,17 +333,17 @@ global:
 ```yaml
 claude:
   models:
-    claude-3-7-sonnet-latest:
-      name: "Claude 3.7 Sonnet"
-      context_window: 200000
-      max_output_tokens: 8192
-      description: "Latest Claude model with hybrid reasoning capabilities"
+    claude-sonnet-5-6:
+      name: "Claude Sonnet 5.6"
+      context_window: 1000000
+      max_output_tokens: 64000
+      description: "Detailed summaries"
       is_default: true
-    claude-3-5-sonnet-latest:
-      name: "Claude 3.5 Sonnet"
-      context_window: 200000
-      max_output_tokens: 8192
-      description: "Enhanced reasoning and coding skills"
+    claude-haiku-5-5:
+      name: "Claude Haiku 5.5"
+      context_window: 1000000
+      max_output_tokens: 64000
+      description: "Faster and cheaper"
       is_default: false
 
   prompts:
@@ -439,6 +439,7 @@ python -m thinkiplex --generate-pdf --course course-name
 | `--claude-model MODEL` | Claude model to use for AI summaries (default: uses the model marked as default in config) |
 | `--no-diarization` | Disable speaker diarization in transcriptions |
 | `--prompt-type TYPE` | Prompt type to use for AI summaries (options: summarize, transcribe, analyze, comprehensive, course_notes) |
+| `--reprocess-summaries` | Make existing AI summaries again |
 | `--generate-pdf` | Generate a PDF of course resources (excluding video, audio, and transcripts) |
 | `--verbose` | Enable verbose logging |
 | `--log-file FILE` | Path to the log file |

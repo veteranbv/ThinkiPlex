@@ -298,7 +298,7 @@ def main() -> int:
             verbose=False,
             log_file=None,
             transcribe=False,
-            claude_model="claude-3-5-sonnet-20240620",
+            claude_model=None,
             no_diarization=False,
             prompt_type="comprehensive",
             reprocess_summaries=False,
@@ -851,75 +851,25 @@ def main() -> int:
             # Import the transcription module
             from thinkiplex.transcribe import TranscriptionProcessor
 
-            # Initialize the processor
             processor = TranscriptionProcessor()
-
-            # Set the Claude model if specified
             if args.claude_model:
                 processor.set_claude_model(args.claude_model)
-                logger.info(f"Using Claude model: {args.claude_model}")
-            else:
-                default_model = processor.get_available_claude_models()[0]
-                logger.info(f"Using default Claude model: {default_model}")
-
-            # Set up diarization option
-            diarization = not args.no_diarization
-            if args.no_diarization:
-                logger.info("Speaker diarization is disabled")
-            else:
-                logger.info("Speaker diarization is enabled")
-
-            # Log the prompt type being used
-            if args.prompt_type:
-                logger.info(f"Using prompt type: {args.prompt_type}")
-            else:
-                default_prompt = processor.get_default_prompt_type()
-                logger.info(f"Using default prompt type: {default_prompt}")
-
-            # Ask about reprocessing existing summaries
-            reprocess_summaries = (
-                input(
-                    "\nReprocess existing summaries?\n"
-                    "- If 'y', existing AI summaries will be regenerated\n"
-                    "- If 'n', existing summaries will be kept\n"
-                    "- Enter 'y' for yes or 'n' for no (default: n): "
-                ).lower()
-                == "y"
-            )
-            if reprocess_summaries:
-                print("Existing summaries will be reprocessed")
-            else:
-                print("Existing summaries will be kept")
-
-            # Process the course
-            results = processor.process_course_materials(
+            outcome = processor.process_course_materials(
                 course_name=course_name,
                 prompt_type=args.prompt_type,
-                base_dir=base_dir,
-                diarization=diarization,
-                reprocess_summaries=reprocess_summaries,
+                diarization=not args.no_diarization,
+                reprocess_summaries=args.reprocess_summaries,
             )
-
-            # Print summary of results
-            for season, season_results in results.items():
-                completed = sum(1 for r in season_results if r.get("status") == "completed")
-                skipped = sum(1 for r in season_results if r.get("status") == "skipped")
-                failed = sum(1 for r in season_results if "error" in r)
-
-                logger.info(
-                    f"Season {season}: {completed} completed, {skipped} skipped, {failed} failed"
-                )
-
-                # Print details for failed items
-                for result in season_results:
-                    if "error" in result:
-                        logger.error(f"Failed to process {result['class_name']}: {result['error']}")
-
-            logger.info("Transcription and AI summary generation completed")
-
         except Exception as e:
             logger.error(f"Error generating transcriptions and summaries: {e}")
-            logger.warning("Continuing despite transcription and summary failure.")
+            return 1
+
+        done, failed = len(outcome["results"]), len(outcome["errors"])
+        logger.info(f"Transcriptions and AI summaries: {done} done, {failed} failed")
+        if not done and not failed:
+            logger.error("Nothing to transcribe. Run with --extract-audio to make the audio files.")
+        if failed or not done:
+            return 1
 
     logger.info(f"Processing of course {course_name} completed.")
     return 0
