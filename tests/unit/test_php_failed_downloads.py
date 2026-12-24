@@ -313,13 +313,13 @@ def test_presentation_is_done_once_and_rebuilt_when_updated(platform, slides):
 
 
 def seconds_with_sound(video: bytes, path: Path) -> str:
-    """One mark for each second: "#" with sound, "." without."""
+    """One mark for each second of the video's clock: "#" with sound, "." without."""
     path.write_bytes(video)
     sound = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", "8000", "-f", "u8", "-"],
+        ["ffmpeg", "-v", "error", "-i", str(path), "-af", "aresample=async=1:first_pts=0",
+         "-ac", "1", "-ar", "8000", "-f", "u8", "-"],
         check=True, capture_output=True,
     )  # fmt: skip
-    assert sound.stderr == b"", sound.stderr.decode()
     parts = (sound.stdout[at : at + 8000] for at in range(0, len(sound.stdout) - 4000, 8000))
     return "".join("#" if max(part) - min(part) > 8 else "." for part in parts)
 

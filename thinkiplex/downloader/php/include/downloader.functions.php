@@ -544,22 +544,26 @@ function merge_presentation($slides, $merged_video_name)
         if ($res["image_file_url"] != null && $failures === $before) {
             $audio_name = filter_filename($res["position"].$res["audio_file_name"]);
             $image_name = filter_filename($res["position"].$res["image_file_name"]);
+            $sound_name = filter_filename($res["position"]."-slide.m4a");
             $video_name = filter_filename($res["position"]."-slide.mp4");
-            array_push($temporary, $image_name, $audio_name, $video_name);
+            array_push($temporary, $image_name, $audio_name, $sound_name, $video_name);
             downloadFileChunked("https:".$res["image_file_url"], $image_name);
-            // The slides are joined without encoding them again, so all need the same
-            // formats. H.264 needs an even width and height.
+            // A slide without audio gets 5 seconds of silence.
             // Single quotes aren't working in Windows.
-            $encode = '-c:a aac -ar 44100 -ac 2 -r 1 -vcodec libx264 -pix_fmt yuv420p -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -shortest "'. $video_name . '" -hide_banner -loglevel error';
-            $cmd = 'ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $audio_name .'" '. $encode;
+            $audio = '-f lavfi -t 5 -i anullsrc';
             if ($res["audio_file_url"] != null) {
                 downloadFileChunked("https:".$res["audio_file_url"], $audio_name);
-            } else {
-                // If there is no audio file, then merge only image file with a null audio file of 5 seconds duration
-                $cmd = 'ffmpeg -r 1 -loop 1 -t 5 -y -i "'. $image_name .'" -f lavfi -i anullsrc '. $encode;
+                $audio = '-i "'. $audio_name .'"';
             }
+            // The slides are joined without encoding them again, so all need the same
+            // formats. The sound is converted in its own step, because -shortest can
+            // run a minute too long when it is converted together with the picture.
             if ($failures === $before) {
-                $run($cmd);
+                $run('ffmpeg -y '. $audio .' -vn -c:a aac -ar 44100 -ac 2 "'. $sound_name .'" -hide_banner -loglevel error');
+            }
+            // H.264 needs an even width and height.
+            if ($failures === $before) {
+                $run('ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $sound_name .'" -c:a copy -r 1 -vcodec libx264 -pix_fmt yuv420p -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -shortest "'. $video_name .'" -hide_banner -loglevel error');
             }
             $list[$res["position"]] = "file '".$video_name."'".PHP_EOL;
         }
