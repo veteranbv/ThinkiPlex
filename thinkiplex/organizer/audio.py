@@ -28,6 +28,8 @@ from thinkiplex.utils.paths import (
 logger = logging.getLogger(__name__)
 
 VIDEO_EXTENSIONS = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v")
+# Average kbit/s of LAME for quality 0 to 9: https://trac.ffmpeg.org/wiki/Encode/MP3
+MP3_BITRATES = (245, 225, 190, 175, 165, 130, 115, 100, 85, 65)
 EPISODE_NUMBERS = ".episode_numbers"  # In the downloads folder.
 STAGED_PREFIX = ".thinkiplex.tmp-"
 
@@ -231,6 +233,18 @@ def _report_unknown_episodes(output_dir: Path, season: str, expected: Set[str]) 
         )
 
 
+def _quality_options(audio_format: str, audio_quality: int) -> List[str]:
+    """The ffmpeg options for our scale from 0 (best) to 9 (worst).
+
+    MP3 has the same scale. For Vorbis a higher number is better. The scale of AAC is
+    neither, so AAC gets the average bitrate that MP3 has at this quality.
+    """
+    quality = min(max(int(audio_quality), 0), 9)
+    if audio_format == "aac":
+        return ["-b:a", f"{MP3_BITRATES[quality]}k"]
+    return ["-q:a", str(9 - quality if audio_format == "ogg" else quality)]
+
+
 def extract_audio_to_original_directory(
     video_file: Path,
     audio_quality: int = 0,
@@ -281,8 +295,7 @@ def extract_audio_to_original_directory(
         "-i",
         str(video_file),
         "-vn",  # No video
-        "-q:a",
-        str(audio_quality),  # Audio quality
+        *_quality_options(safe_format, audio_quality),
         str(staged_output),
     ]
 
@@ -429,8 +442,7 @@ def extract_audio(
             "-i",
             str(video_file),
             "-vn",  # Disable video
-            "-q:a",
-            str(audio_quality),  # Audio quality (0-9, where 0 is best)
+            *_quality_options(safe_format, audio_quality),
             *metadata_args,
             str(staged_output),
         ]

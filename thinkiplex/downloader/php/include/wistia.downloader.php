@@ -45,6 +45,11 @@ function video_downloader_wistia($wistia_id, $file_name, $quality = "720p") {
 
     $full_hd_url = $video_assets[$video_assets_index]["url"];
     $file_name = $final_video_data["media"]["name"];
+    // The name is that of the upload, also when Wistia converted the video. ffmpeg only
+    // writes some formats into a .webm, and MP4 is not one of them.
+    if (strtolower($video_assets[$video_assets_index]["ext"] ?? "webm") !== "webm") {
+        $file_name = preg_replace('/\.webm$/i', '.mp4', $file_name);
+    }
     // The name of a Wistia video can lack a file ending. Without one,
     // neither Plex nor the transcription sees it (VIDEO_EXTENSIONS in audio.py).
     if (!preg_match('/\.(mp4|mkv|avi|mov|webm|m4v)$/i', $file_name)) {
