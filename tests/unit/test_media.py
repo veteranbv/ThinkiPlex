@@ -3,6 +3,7 @@ Tests for the media processing utilities.
 """
 
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -60,11 +61,11 @@ def test_add_video_metadata_success(mock_run, media_processor, temp_dir, setup_t
     video_path = setup_test_file
     metadata = {"title": "Test Video", "show": "Test Show"}
     
-    # Patch os.replace so the test file is not overwritten when ffmpeg is mocked.
-    with patch("os.replace"):
-        result = media_processor.add_video_metadata(str(video_path), metadata)
-    
+    mock_run.side_effect = lambda cmd, **kwargs: Path(cmd[-1]).write_bytes(b"tagged")
+    result = media_processor.add_video_metadata(str(video_path), metadata)
+
     assert result is True
+    assert video_path.read_bytes() == b"tagged"
     mock_run.assert_called_once()
     # Check that ffmpeg was called with correct arguments
     call_args = mock_run.call_args[0][0]

@@ -132,6 +132,8 @@ class MediaProcessor:
 
             # Run ffmpeg
             subprocess.run(cmd, check=True)
+            if os.path.getsize(temp_path) == 0:
+                raise MediaProcessingError("ffmpeg produced an empty file")
 
             # Restore original file permissions before atomic swap
             apply_media_permissions(Path(temp_path), target)

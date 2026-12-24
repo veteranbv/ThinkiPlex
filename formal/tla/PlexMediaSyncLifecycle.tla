@@ -131,15 +131,16 @@ AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:750-751
     /\ UNCHANGED <<sourceVer, strayTemp, runs, faultsLeft>>
 
 \* MediaProcessor.add_video_metadata atomic in-place metadata rewrite via unique sibling temp.
-MetadataRewriteCommit == \* thinkiplex/organizer/media.py:115-143
+MetadataRewriteCommit == \* thinkiplex/organizer/media.py:115-145
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ runs < MaxRuns
     /\ runs' = runs + 1
     /\ UNCHANGED <<phase, sourceVer, destState, stagedState, strayTemp, faultsLeft, lastRunSucceeded>>
 
-\* MediaProcessor.add_video_metadata failure leaves destState intact and cleans up temp.
-MetadataRewriteFail == \* thinkiplex/organizer/media.py:144-152
+\* MediaProcessor.add_video_metadata failure or empty output leaves destState intact
+\* and cleans up temp.
+MetadataRewriteFail == \* thinkiplex/organizer/media.py:146-154
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ faultsLeft > 0

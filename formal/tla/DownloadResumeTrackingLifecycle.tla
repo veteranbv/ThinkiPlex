@@ -18,7 +18,7 @@ VARIABLES
     destTrackItems,     \* SUBSET Items
     stageTrackStatus,   \* {"absent", "valid", "corrupt"}
     stageTrackItems,    \* SUBSET Items
-    trackTmpState,      \* {"absent", "present"}
+    trackTmpState,      \* {"absent", "partial", "complete"}
     stagingMedia,       \* SUBSET Items
     destMedia,          \* SUBSET Items
     everDurableTracked, \* SUBSET Items (ghost: items ever durably committed in destTrackItems)
@@ -44,7 +44,7 @@ TypeOK ==
     /\ destTrackItems \subseteq Items
     /\ stageTrackStatus \in {"absent", "valid", "corrupt"}
     /\ stageTrackItems \subseteq Items
-    /\ trackTmpState \in {"absent", "present"}
+    /\ trackTmpState \in {"absent", "partial", "complete"}
     /\ stagingMedia \subseteq Items
     /\ destMedia \subseteq Items
     /\ everDurableTracked \subseteq Items
@@ -180,12 +180,13 @@ PhpSucceedWithCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:10
                    trackTmpState, stagingMedia, destMedia, everDurableTracked,
                    everDownloaded, runs>>
 
-\* Step 1 of _move_downloaded_course copies media to destMedia.
+\* Step 1 of _move_downloaded_course copies media to destMedia. The tracking temp
+\* file is opened next and is still incomplete.
 MoveMediaSucceed == \* thinkiplex/downloader/php_wrapper.py:412-420
     /\ phase = "moving_media"
     /\ phase' = "merging_tracking"
     /\ destMedia' = destMedia \cup stagingMedia
-    /\ trackTmpState' = "present"
+    /\ trackTmpState' = "partial"
     /\ UNCHANGED <<envState, envTmpState, destTrackStatus, destTrackItems,
                    stageTrackStatus, stageTrackItems, stagingMedia,
                    everDurableTracked, uncorruptedTracked, everDownloaded,
@@ -202,14 +203,25 @@ MoveMediaFailPreservesStaging == \* thinkiplex/downloader/php_wrapper.py:427-429
                    stageTrackItems, trackTmpState, stagingMedia, destMedia,
                    everDurableTracked, uncorruptedTracked, everDownloaded, runs>>
 
+\* The whole manifest is written and synced to disk before the swap.
+FinishTrackingTemp == \* thinkiplex/downloader/php_wrapper.py:84-87
+    /\ phase = "merging_tracking"
+    /\ trackTmpState = "partial"
+    /\ trackTmpState' = "complete"
+    /\ UNCHANGED <<phase, envState, envTmpState, destTrackStatus, destTrackItems,
+                   stageTrackStatus, stageTrackItems, stagingMedia, destMedia,
+                   everDurableTracked, uncorruptedTracked, everDownloaded,
+                   runs, faultsLeft>>
+
 \* Step 2 merges tracking atomically via sibling temp file and os.replace,
-\* preserving valid destTrackItems if staging tracking is corrupt.
+\* preserving valid destTrackItems if staging tracking is corrupt. The manifest
+\* is only as good as the temp file that replaces it.
 MergeTrackingCommit == \* thinkiplex/downloader/php_wrapper.py:98-112
     /\ phase = "merging_tracking"
-    /\ trackTmpState = "present"
+    /\ trackTmpState = "complete"
     /\ phase' = "cleaning_staging"
     /\ trackTmpState' = "absent"
-    /\ destTrackStatus' = "valid"
+    /\ destTrackStatus' = IF trackTmpState = "complete" THEN "valid" ELSE "corrupt"
     /\ LET nextDest ==
             IF stageTrackStatus = "valid"
             THEN destTrackItems \cup stageTrackItems
@@ -224,7 +236,7 @@ MergeTrackingCommit == \* thinkiplex/downloader/php_wrapper.py:98-112
 \* destTrackItems and stagingMedia, and cleans up .env in finally.
 MergeTrackingFailRollback == \* thinkiplex/downloader/php_wrapper.py:90-95
     /\ phase = "merging_tracking"
-    /\ trackTmpState = "present"
+    /\ trackTmpState \in {"partial", "complete"}
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
     /\ phase' = "failed"
@@ -265,6 +277,7 @@ Next ==
     \/ PhpSucceedWithCorruptStageTracking
     \/ MoveMediaSucceed
     \/ MoveMediaFailPreservesStaging
+    \/ FinishTrackingTemp
     \/ MergeTrackingCommit
     \/ MergeTrackingFailRollback
     \/ CleanupStagingAndEnv
