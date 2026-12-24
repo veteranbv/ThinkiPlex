@@ -39,7 +39,7 @@ class Course:
             (self.fake / f"{name}.py").write_text("HTML = errors = None\n")
         (self.fake / "tiktoken.py").write_text("raise ImportError\n")  # It would download a file.
 
-    def answers(self, **transcript: str) -> None:
+    def answers(self, **transcript: str | int) -> None:
         (self.fake / "transcript.json").write_text(json.dumps(transcript))
 
     def rename(self, slug: str, show: str) -> None:
@@ -130,6 +130,29 @@ def test_course_is_transcribed_after_the_organizer_named_its_plex_folder(course,
     done = course.run()
     assert done.returncode == 0, done.stderr
     assert SPOKEN in course.transcript.read_text()
+
+
+@pytest.mark.parametrize("start, end, shown", [
+    (0, 900, "0:00:00.000 - 0:00:00.900"),
+    (5_000, 65_000, "0:00:05.000 - 0:01:05.000"),
+    (65_120, 3_605_000, "0:01:05.120 - 1:00:05.000"),
+])  # fmt: skip
+def test_transcript_says_when_it_was_said(course, start, end, shown):
+    course.answers(text=SPOKEN, start=start, end=end)
+    course.run()
+    assert course.transcript.read_text() == f"Speaker A {shown}: {SPOKEN}\n\n"
+
+
+def test_unfinished_sound_is_not_transcribed(course):
+    """ffmpeg writes to a hidden file first. A stopped run leaves it, cut, next to the others."""
+    talk = course.chapter / "audio" / "talk.mp3"
+    unfinished = talk.with_name(".thinkiplex.tmp-abc.mp3")
+    talk.rename(unfinished)
+    assert course.run().returncode == 1
+    assert course.log("jobs") == [] and not course.transcript.exists()
+    talk.write_bytes(b"sound")
+    assert course.run().returncode == 0
+    assert course.log("jobs") == ["talk.mp3 speakers=True"]
 
 
 def test_second_run_pays_for_nothing(course):

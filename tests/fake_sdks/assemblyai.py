@@ -34,7 +34,8 @@ class Transcriber:
             raise AssemblyAIError(answer["raise"])
         text = answer.get("text")
         # The real SDK has utterances only if speakers were asked for, and never on an error.
-        said = [SimpleNamespace(speaker="A", start=0, end=900, text=text)] if text else []
+        start, end = answer.get("start", 0), answer.get("end", 900)
+        said = [SimpleNamespace(speaker="A", start=start, end=end, text=text)] if text else []
         failed = "error" in answer
         return Transcript(
             status=TranscriptStatus.error if failed else TranscriptStatus.completed,

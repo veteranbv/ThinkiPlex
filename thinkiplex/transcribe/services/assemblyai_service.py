@@ -14,6 +14,11 @@ from ...utils.logging import get_logger
 logger = get_logger()
 
 
+def _clock(milliseconds: int) -> str:
+    """5000 is 0:00:05.000. str(timedelta) leaves the fraction out when it is zero."""
+    return f"{timedelta(seconds=milliseconds // 1000)}.{milliseconds % 1000:03}"
+
+
 class AssemblyAIService:
     """Service for interacting with the AssemblyAI API for audio transcription."""
 
@@ -98,8 +103,7 @@ class AssemblyAIService:
             formatted_text = ""
 
             for utterance in transcript.utterances or []:
-                start_time = str(timedelta(milliseconds=utterance.start))[:-3]
-                end_time = str(timedelta(milliseconds=utterance.end))[:-3]
+                start_time, end_time = _clock(utterance.start), _clock(utterance.end)
                 formatted_text += (
                     f"Speaker {utterance.speaker} {start_time} - {end_time}: {utterance.text}\n\n"
                 )
