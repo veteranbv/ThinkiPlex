@@ -35,7 +35,7 @@ class Course:
         (self.chapter / "audio").mkdir(parents=True)
         (self.chapter / "audio" / "talk.mp3").write_bytes(b"sound")
         # The command line needs these to start, but not to transcribe.
-        for name in ("inquirer", "markdown", "PyPDF2", "weasyprint"):
+        for name in ("inquirer", "markdown", "pypdf", "weasyprint"):
             (self.fake / f"{name}.py").write_text("HTML = errors = None\n")
         (self.fake / "tiktoken.py").write_text("raise ImportError\n")  # It would download a file.
 

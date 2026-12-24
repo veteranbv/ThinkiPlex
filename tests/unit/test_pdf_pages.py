@@ -7,8 +7,9 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import Mock
 
-import PyPDF2
+import pypdf
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -30,8 +31,8 @@ def write_pdf(path: Path, marker: str, pages: int) -> None:
 
 def rewrite(path: Path, password: str = "") -> None:
     """Write a PDF again without compression, and with a password if there is one."""
-    writer = PyPDF2.PdfWriter()
-    writer.append_pages_from_reader(PyPDF2.PdfReader(path))
+    writer = pypdf.PdfWriter()
+    writer.append_pages_from_reader(pypdf.PdfReader(path))
     if password:
         writer.encrypt(password, use_128bit=True)
     with open(path, "wb") as file:
@@ -58,7 +59,7 @@ def use_folder(folder: Path, patch: pytest.MonkeyPatch) -> None:
 
 def read(folder: Path) -> tuple[list[str], dict[str, int], dict[str, int]]:
     """The text of every page, and the page of each title in the bookmarks and contents."""
-    reader = PyPDF2.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
+    reader = pypdf.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
     pages = [page.extract_text() for page in reader.pages]
 
     def walk(items) -> dict[str, int]:
@@ -109,10 +110,9 @@ def test_long_contents_count_their_own_pages(downloads):
     "kind, reason",
     [
         ("locked", "not been decrypted"),
-        ("broken", "EOF marker not found"),
+        ("broken", "ended unexpectedly"),
         ("empty", "empty file"),
         ("no pages", "the file has no pages"),
-        ("no content", "cannot be read (AssertionError)"),
         ("latin-1", "can't decode"),
     ],
 )
@@ -128,10 +128,7 @@ def test_file_that_cannot_be_read_is_named(downloads, capsys, kind, reason):
     elif kind == "empty":
         bad.write_bytes(b"")
     elif kind == "no pages":
-        PyPDF2.PdfWriter().write(bad)
-    elif kind == "no content":
-        rewrite(bad)
-        bad.write_bytes(re.sub(rb"/Contents \d+ 0 R", b"/Contents 99 0 R", bad.read_bytes()))
+        pypdf.PdfWriter().write(bad)
     else:
         bad = bad.with_suffix(".html")
         bad.write_bytes("<p>Caf\u00e9</p>".encode("latin-1"))
@@ -142,6 +139,38 @@ def test_file_that_cannot_be_read_is_named(downloads, capsys, kind, reason):
     pages, bookmarks, contents = read(downloads.parents[3])
     assert contents == {"File X": 4, "File C": 5}
     assert "MARK-C" in pages[4]
+
+
+def test_error_without_a_message_is_named(downloads, capsys, monkeypatch):
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-X", 1)
+    (downloads / "1. one/1.a/file-y.txt").write_text("MARK-Y")
+    monkeypatch.setattr(generator, "convert_text_to_pdf", Mock(side_effect=AssertionError))
+    assert generate_pdf("demo") is False
+    assert "1. one/1.a/file-y.txt: cannot be read (AssertionError)" in capsys.readouterr().out
+
+
+def test_page_without_its_content_is_empty_like_in_a_viewer(downloads):
+    path = downloads / "1. one/1.a/file-x.pdf"
+    write_pdf(path, "MARK-X", 2)
+    rewrite(path)
+    path.write_bytes(re.sub(rb"/Contents \d+ 0 R", b"/Contents 99 0 R", path.read_bytes(), count=1))
+    assert generate_pdf("demo") is True
+    pages, _, contents = read(downloads.parents[3])
+    assert contents == {"File X": 4}
+    assert pages[3] == "" and "MARK-X 2" in pages[4]
+
+
+def test_slides_are_fitted_on_the_paper_of_the_course(downloads):
+    slides = pypdf.PdfWriter()
+    for _ in range(2):
+        slides.add_blank_page(960, 540)
+    (downloads / "1. one/1.a").mkdir(parents=True)
+    slides.write(downloads / "1. one/1.a/slides.pdf")
+    write_pdf(downloads / "1. one/2.b/file-b.pdf", "MARK-B", 1)
+    assert generate_pdf("demo") is True
+    reader = pypdf.PdfReader(downloads.parents[3] / "data/courses/demo/demo_resources.pdf")
+    sizes = [(round(page.mediabox.width), round(page.mediabox.height)) for page in reader.pages]
+    assert sizes[3:5] == [(792, 612)] * 2 and (960, 540) not in sizes
 
 
 def test_only_unreadable_files(downloads, capsys):
@@ -208,7 +237,7 @@ def test_every_file_is_where_the_contents_say(modules):
         patch.chdir("/")
         if not good:
             return
-        reader = PyPDF2.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
+        reader = pypdf.PdfReader(folder / "data/courses/demo/demo_resources.pdf")
         pages = [page.extract_text() for page in reader.pages]
         contents = {t[-1]: int(p) for p, t in re.findall(r"(\d+)\s*(File [A-Z])", pages[1])}
         assert contents == {

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Union
 
 import markdown
-import PyPDF2
+import pypdf
 from weasyprint import HTML
 
 from ..utils.logging import get_logger
@@ -65,88 +65,47 @@ def normalize_pdf_page_size(
     try:
         # Open the input PDF
         with open(pdf_file, 'rb') as f:
-            reader = PyPDF2.PdfReader(f)
-            writer = PyPDF2.PdfWriter()
-            
-            # Process each page
+            reader = pypdf.PdfReader(f)
+            writer = pypdf.PdfWriter()
+
             for page in reader.pages:
-                # Get the current page size
-                current_size = (page.mediabox.width, page.mediabox.height)
-                current_width, current_height = current_size
-                
-                # Check if this is a standard paper size (or its rotated version)
-                detected_paper_size = None
-                if standard_sizes:
-                    for _, (std_width, std_height) in standard_paper_sizes.items():
-                        # Check both orientations with some tolerance (1%)
-                        if (abs(current_width - std_width) / std_width <= 0.01 and
-                            abs(current_height - std_height) / std_height <= 0.01):
-                            detected_paper_size = (std_width, std_height)
-                            break
-                        # Check rotated orientation
-                        if (abs(current_width - std_height) / std_height <= 0.01 and
-                            abs(current_height - std_width) / std_width <= 0.01):
-                            detected_paper_size = (std_height, std_width)
-                            break
-                
-                # If it's a standard paper size and it's already the target size
+                # The part that a viewer shows, turned the way it shows it
+                box = page.cropbox
+                turn = pypdf.Transformation().rotate(-page.rotation)
+                xs, ys = zip(*(turn.apply_on(corner) for corner in (box.lower_left, box.upper_right)))
+                width, height = round(max(xs) - min(xs), 2), round(max(ys) - min(ys), 2)
+
+                # Wide pages go on wide paper
                 target_width, target_height = target_size
-                if detected_paper_size and abs(detected_paper_size[0] - target_width) <= 0.01 * target_width and abs(detected_paper_size[1] - target_height) <= 0.01 * target_height:
-                    # Already the target size, keep as is
-                    writer.add_page(page)
-                    continue
-                
-                # If it's a different standard paper size but we want to preserve it
-                if detected_paper_size and standard_sizes:
-                    # We'll keep this page at its original size
+                if (width > height) != (target_width > target_height):
+                    target_width, target_height = target_height, target_width
+
+                # Keep pages on standard paper (1% tolerance) and close to the target (5%)
+                papers = standard_paper_sizes.values() if standard_sizes else ()
+                if any(
+                    abs(min(width, height) - short) <= 0.01 * short
+                    and abs(max(width, height) - long) <= 0.01 * long
+                    for short, long in papers
+                ) or (
+                    abs(width - target_width) <= 0.05 * target_width
+                    and abs(height - target_height) <= 0.05 * target_height
+                ):
                     writer.add_page(page)
                     continue
 
-                # Determine if we need to create a new page
-                # If the page size is close to the target size (within 5%), keep it as is
-                width_diff = abs(current_width - target_width) / target_width
-                height_diff = abs(current_height - target_height) / target_height
-                
-                if width_diff <= 0.05 and height_diff <= 0.05:
-                    # Page size is close enough to target, keep as is
-                    writer.add_page(page)
-                else:
-                    # Create a new page with the target size
-                    new_page = PyPDF2.PageObject.create_blank_page(
-                        width=target_width,
-                        height=target_height
-                    )
-                    
-                    # Scale the content to fit the new page
-                    if preserve_aspect_ratio:
-                        # Calculate scaling factor (smaller of width/height ratios)
-                        scale_x = target_width / current_width
-                        scale_y = target_height / current_height
-                        scale = min(scale_x, scale_y) * 0.95  # 95% to leave a small margin
-                        
-                        # Calculate position to center the content
-                        x_offset = (target_width - current_width * scale) / 2
-                        y_offset = (target_height - current_height * scale) / 2
-                    else:
-                        # Stretch to fill (not preserving aspect ratio)
-                        scale_x = target_width / current_width * 0.95
-                        scale_y = target_height / current_height * 0.95
-                        x_offset = target_width * 0.025
-                        y_offset = target_height * 0.025
-                        
-                        # Use separate scaling for x and y
-                        new_page.merge_page(page)
-                        writer.add_page(new_page)
-                        continue
-                    
-                    # Merge the content with preserved aspect ratio
-                    new_page.merge_transformed_page(
-                        page,
-                        PyPDF2.Transformation().scale(scale).translate(x_offset, y_offset)
-                    )
-                    
-                    writer.add_page(new_page)
-            
+                # Scale to 95% of the paper, which leaves a small margin, and center
+                scale_x, scale_y = 0.95 * target_width / width, 0.95 * target_height / height
+                if preserve_aspect_ratio:
+                    scale_x = scale_y = min(scale_x, scale_y)
+                writer.add_blank_page(target_width, target_height).merge_transformed_page(
+                    page,
+                    turn.translate(-min(xs), -min(ys))
+                    .scale(scale_x, scale_y)
+                    .translate(
+                        (target_width - width * scale_x) / 2, (target_height - height * scale_y) / 2
+                    ),
+                )
+
             # Write the output PDF
             with open(output_file, 'wb') as out_f:
                 writer.write(out_f)
@@ -499,7 +458,7 @@ def convert_text_to_pdf(
 def count_pages(pdf_file: Union[str, Path]) -> int:
     """Count the pages of a PDF file."""
     with open(pdf_file, "rb") as f:
-        return len(PyPDF2.PdfReader(f).pages)
+        return len(pypdf.PdfReader(f).pages)
 
 
 def merge_pdfs(pdf_files: list[Union[str, Path]], output_file: Union[str, Path]) -> Path:
@@ -516,16 +475,9 @@ def merge_pdfs(pdf_files: list[Union[str, Path]], output_file: Union[str, Path])
     Raises:
         Exception: If one of the files is missing or cannot be read
     """
-    try:
-        import PyPDF2
-    except ImportError:
-        logger.error("PyPDF2 is not installed. Please install it with 'pip install PyPDF2'")
-        raise
-
     output_file = Path(output_file)
 
-    # Create a PDF merger object
-    merger = PyPDF2.PdfMerger()
+    merger = pypdf.PdfWriter()
 
     # Add each PDF file to the merger
     for pdf_file in pdf_files:

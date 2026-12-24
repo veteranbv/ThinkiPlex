@@ -236,7 +236,7 @@ def test_only_old_temporary_files_are_removed(course):
 
 START = """
 import sys, types
-for name in ("inquirer", "markdown", "PyPDF2", "weasyprint"):
+for name in ("inquirer", "markdown", "pypdf", "weasyprint"):
     sys.modules[name] = types.SimpleNamespace(HTML=None, errors=None)
 import thinkiplex.cli.scripts as scripts, thinkiplex.main as main
 scripts.run_php_downloader_docker = main.run_php_downloader_docker = lambda *a, **k: True
