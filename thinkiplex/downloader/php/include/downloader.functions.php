@@ -514,11 +514,11 @@ function merge_presentation($slides, $merged_video_name)
             // formats. The sound is converted in its own step, because -shortest can
             // run a minute too long when it is converted together with the picture.
             if ($failures === $before) {
-                $run('ffmpeg -y '. $audio .' -vn -c:a aac -ar 44100 -ac 2 "'. $sound_name .'" -hide_banner -loglevel error');
+                $run('ffmpeg -nostdin -y '. $audio .' -vn -c:a aac -ar 44100 -ac 2 "'. $sound_name .'" -hide_banner -loglevel error');
             }
             // H.264 needs an even width and height.
             if ($failures === $before) {
-                $run('ffmpeg -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $sound_name .'" -c:a copy -r 1 -vcodec libx264 -pix_fmt yuv420p -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -shortest "'. $video_name .'" -hide_banner -loglevel error');
+                $run('ffmpeg -nostdin -r 1 -loop 1 -y -i "'. $image_name .'" -i "'. $sound_name .'" -c:a copy -r 1 -vcodec libx264 -pix_fmt yuv420p -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" -shortest "'. $video_name .'" -hide_banner -loglevel error');
             }
             $list[$res["position"]] = "file '".$video_name."'".PHP_EOL;
         }
@@ -526,7 +526,7 @@ function merge_presentation($slides, $merged_video_name)
     if ($failures === $before) {
         ksort($list);
         file_put_contents("list.txt", implode($list));
-        $run('ffmpeg -y -f concat -safe 0 -i list.txt -c copy "'.$merged_video_name.'" -hide_banner -loglevel error');
+        $run('ffmpeg -nostdin -y -f concat -safe 0 -i list.txt -c copy "'.$merged_video_name.'" -hide_banner -loglevel error');
     }
     if ($failures > $before) {
         $temporary[] = $merged_video_name;

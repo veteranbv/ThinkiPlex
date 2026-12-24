@@ -288,9 +288,11 @@ def extract_audio_to_original_directory(
     os.close(fd)
     staged_output = Path(staged_name)
 
-    # Build ffmpeg command writing to staged sibling file
+    # Build ffmpeg command writing to staged sibling file. Without -nostdin, a "q" typed in the
+    # terminal ends it early without an error, and in the background of a terminal it hangs.
     ffmpeg_cmd = [
         "ffmpeg",
+        "-nostdin",
         "-y",
         "-i",
         str(video_file),
@@ -438,6 +440,7 @@ def extract_audio(
 
         ffmpeg_cmd = [
             "ffmpeg",
+            "-nostdin",
             "-y",
             "-i",
             str(video_file),
@@ -688,6 +691,7 @@ def process_videos_for_plex(
 
             ffmpeg_cmd = [
                 "ffmpeg",
+                "-nostdin",
                 "-y",
                 "-i",
                 str(video_file),

@@ -121,7 +121,7 @@ class MediaProcessor:
 
         try:
             # Build ffmpeg command writing to the sibling temp file
-            cmd = ["ffmpeg", "-v", "quiet", "-y", "-i", video_path]
+            cmd = ["ffmpeg", "-nostdin", "-v", "quiet", "-y", "-i", video_path]
 
             # Add metadata arguments
             for key, value in metadata.items():
@@ -177,6 +177,7 @@ class MediaProcessor:
             # Build ffmpeg command
             cmd = [
                 "ffmpeg",
+                "-nostdin",
                 "-v",
                 "quiet",
                 "-i",
