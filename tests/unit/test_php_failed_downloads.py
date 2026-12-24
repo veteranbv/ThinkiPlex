@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.php_platform import API, FILES, PLAYER, WISTIA, Platform
+from thinkiplex.organizer.audio import find_video_files
 
 
 @pytest.fixture
@@ -83,6 +84,19 @@ def test_half_file_from_an_older_version_is_replaced(platform):
     platform.routes[f"{FILES}/notes.pdf"] = (200, b"whole file")
     platform.run()
     assert platform.files() == {"notes.pdf": b"whole file"}
+
+
+def test_wistia_video_always_has_a_video_ending(platform):
+    """Without one, neither Plex nor the transcription sees the file."""
+    names = ["Welcome", "Week 1.2", "talk.mp4", "Intro.MOV"]
+    videos = [wistia(platform, f"v{number}", name, name.encode()) for number, name in enumerate(names)]
+    platform.add("Lesson", 1, {"videos": videos})
+    assert platform.run()["new_items"] == ["Lesson 1"], platform.output
+    assert {body.decode(): Path(name).suffix.lower() for name, body in platform.files().items()} == {
+        "Welcome": ".mp4", "Week 1.2": ".mp4", "talk.mp4": ".mp4", "Intro.MOV": ".mov",
+    }  # fmt: skip
+    found = {video.read_bytes().decode() for video in find_video_files(platform.course_dir)}
+    assert found == set(names)
 
 
 def test_updated_lesson_is_fetched_again(platform):
