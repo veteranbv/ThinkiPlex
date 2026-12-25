@@ -72,7 +72,7 @@ def read(folder: Path) -> tuple[list[str], dict[str, int], dict[str, int]]:
         return found
 
     bookmarks = walk(reader.outline)
-    contents = " ".join(pages[1 : bookmarks["Module 1"] - 1])
+    contents = " ".join(pages[1 : min(bookmarks.values()) - 1])
     listed = re.findall(r"(\d+)\s*(File [A-Za-z]+)", contents)
     return pages, bookmarks, {title: int(page) for page, title in listed}
 
@@ -88,7 +88,7 @@ def test_contents_and_bookmarks_name_the_real_page(downloads, capsys):
     first = [next(n for n, text in enumerate(pages, 1) if f"MARK-{x}" in text) for x in "XBCD"]
     assert list(contents.values()) == first
     assert first[:3] == [4, 8, 10] and first[3] > 11
-    assert bookmarks == {"Module 1": 3, "Module 2": 9, **contents}
+    assert bookmarks == {"One": 3, "Two": 9, **contents}
     assert "not in the PDF" not in capsys.readouterr().out
 
 
@@ -98,12 +98,52 @@ def test_long_contents_count_their_own_pages(downloads):
         write_pdf(downloads / f"1. one/{number + 1}.x/file-{name}.pdf", f"MARK-{name}.", 1)
     assert generate_pdf("demo") is True
     pages, bookmarks, contents = read(downloads.parents[3])
-    assert bookmarks["Module 1"] > 3
+    assert bookmarks["One"] > 3
     assert len(contents) == len(names)
     for name in names:
         page = contents[f"File {name.capitalize()}"]
         assert page == bookmarks[f"File {name.capitalize()}"]
         assert f"MARK-{name}." in pages[page - 1]
+
+
+def test_chapters_have_their_name_and_their_own_files(downloads):
+    """Also when two chapters or a chapter and a file have the same name."""
+    write_pdf(downloads / "1. AWS-basics/1.a/aws-basics.pdf", "MARK-A", 1)
+    write_pdf(downloads / "1. AWS-basics/2.b/file-b.pdf", "MARK-B", 1)
+    write_pdf(downloads / "2. AWS-basics/1.c/file-c.pdf", "MARK-C", 1)
+    write_pdf(downloads / "3. The end/1.d/file-d.pdf", "MARK-D", 1)
+    assert generate_pdf("demo") is True
+    reader = pypdf.PdfReader(downloads.parent / "demo_resources.pdf")
+
+    def titles(items) -> list:
+        return [titles(item) if isinstance(item, list) else item.title for item in items]
+
+    assert titles(reader.outline) == [
+        "AWS Basics", ["Aws Basics", "File B"], "AWS Basics", ["File C"], "The End", ["File D"],
+    ]  # fmt: skip
+    pages = [" ".join(page.extract_text().split()) for page in reader.pages]
+    assert "AWS Basics" in pages[1] and "The End" in pages[1]
+    assert "AWS Basics" in pages[2] and "The End" in pages[7]
+
+
+def test_a_second_course_has_its_own_chapter_names(downloads):
+    other = downloads.parents[1] / "other"
+    write_pdf(downloads / "1. Algebra/1.a/file-a.pdf", "MARK-A", 1)
+    write_pdf(other / "downloads/1. Biology/1.a/file-b.pdf", "MARK-B", 1)
+    maker = generator.PDFGenerator()
+    maker.generate_course_pdf("demo")
+    maker.generate_course_pdf("other")
+    assert pypdf.PdfReader(other / "other_resources.pdf").outline[0].title == "Biology"
+
+
+def test_nothing_is_left_behind(downloads, tmp_path, monkeypatch):
+    (tmp_path / "temporary").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temporary"))
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-X", 1)
+    assert generate_pdf("demo") is True
+    assert generate_pdf("mistyped") is False
+    assert list((tmp_path / "temporary").iterdir()) == []
+    assert [course.name for course in downloads.parents[1].iterdir()] == ["demo"]
 
 
 @pytest.mark.parametrize(
@@ -207,7 +247,7 @@ def test_titles_keep_their_words(downloads, name, title):
         (downloads / f"1. one/1.a/{name}").write_text("MARK-X")
     assert generate_pdf("demo") is True
     _, bookmarks, _ = read(downloads.parents[3])
-    assert list(bookmarks) == ["Module 1", title]
+    assert list(bookmarks) == ["One", title]
 
 
 @pytest.mark.property
