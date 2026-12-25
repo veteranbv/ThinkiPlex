@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
+import struct
 import sys
 import tempfile
 import types
+import zlib
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -131,6 +134,60 @@ def test_course_whose_name_cannot_be_a_folder_gets_a_pdf(downloads):
     assert generate_pdf("demo-") is True
     assert "MARK-A" in "".join(read(downloads.parents[3])[0])
     assert [path.name for path in downloads.parents[1].iterdir()] == ["demo"]
+
+
+def test_lesson_of_a_stopped_download_is_not_in_the_pdf(downloads, capsys):
+    """Its files wait in a hidden folder until they are whole."""
+    write_pdf(downloads / "1. one/1.a/file-x.pdf", "MARK-A", 1)
+    waiting = downloads / "1. one/.partial"
+    (waiting / "2.b").mkdir(parents=True)
+    (waiting / "2.b/file-b.html").write_text("<p>MARK-B, half a les")
+    (waiting / "2.b/file-c.pdf").write_bytes(b"%PDF-1.7\n1 0 obj")
+    assert generate_pdf("demo") is True
+    pages, bookmarks, _ = read(downloads.parents[3])
+    assert "MARK-B" not in "".join(pages)
+    assert list(bookmarks) == ["One", "File X"]
+    assert "not in the PDF" not in capsys.readouterr().out
+
+
+def picture(width: int, height: int) -> bytes:
+    """A black PNG."""
+    parts = {
+        b"IHDR": struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0),
+        b"IDAT": zlib.compress(bytes(width + 1) * height),
+        b"IEND": b"",
+    }
+    chunks = (struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d)) for k, d in parts.items())
+    return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
+
+
+@pytest.mark.parametrize("folder, size", [("home", (1280, 720)), ("R&D #1 100% caf\u00e9", (600, 1800))])
+def test_picture_of_the_course_is_on_the_cover(tmp_path, monkeypatch, folder, size):
+    """Above the name and the date, which stay on the page."""
+    (tmp_path / folder).mkdir()
+    use_folder(tmp_path / folder, monkeypatch)
+    course = tmp_path / folder / "data/courses/demo"
+    write_pdf(course / "downloads/1. one/1.a/file-x.pdf", "MARK-X", 1)
+    (course / "cover.png").write_bytes(picture(*size))
+    assert generate_pdf("demo") is True
+    cover, contents = pypdf.PdfReader(course / "demo_resources.pdf").pages[:2]
+    assert (len(cover.images), len(contents.images)) == (1, 0)
+    assert "Demo" in cover.extract_text() and "Generated on" in cover.extract_text()
+
+
+@pytest.mark.parametrize(
+    "name, shown",
+    [
+        ("AWS for Dr. McDonald's iOS team", "AWS for Dr. McDonald's iOS Team"),
+        ("the way to R&D <basics> &amp; more", "The Way to R&D <basics> &amp; More"),
+    ],
+)
+def test_name_of_the_course_keeps_its_letters(downloads, name, shown):
+    write_pdf(downloads / "1. one/1.a/file-a.pdf", "MARK-A", 1)
+    (downloads.parent / "demo.json").write_text(json.dumps({"course": {"name": name}}))
+    assert generate_pdf("demo") is True
+    pages = [" ".join(page.split()) for page in read(downloads.parents[3])[0]]
+    assert shown in pages[0] and shown in pages[1] and shown.upper() in pages[2], pages[:3]
 
 
 def test_a_second_course_has_its_own_chapter_names(downloads):

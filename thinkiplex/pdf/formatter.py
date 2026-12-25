@@ -8,6 +8,7 @@ table of contents, and section headers.
 import os
 import tempfile
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
@@ -50,17 +51,16 @@ def create_cover_page(
     else:
         output_file = Path(output_file)
 
+    course_name, author = escape(course_name), escape(author)
+
     # Image HTML if available
     image_html = ""
     if course_image and Path(course_image).exists():
         image_html = f"""
         <div class="course-image">
-            <img src="{course_image}" alt="{course_name} Cover Image">
+            <img src="{Path(course_image).resolve().as_uri()}" alt="{course_name} Cover Image">
         </div>
         """
-
-    # Clean up the course name to make it title case
-    course_name_display = " ".join(word.capitalize() for word in course_name.split())
 
     # Create HTML for the cover page
     html_content = f"""
@@ -170,16 +170,13 @@ def create_cover_page(
             }}
             .course-image {{
                 margin-bottom: 2em;
-                border-radius: 8px;
-                overflow: hidden;
-                box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
-                max-width: 90%;
-                height: auto;
             }}
             .course-image img {{
-                max-width: 100%;
-                height: auto;
                 display: block;
+                margin: 0 auto;
+                max-width: 100%;
+                max-height: 7cm;  /* The name of the course must fit below it. */
+                border-radius: 8px;
             }}
             .decoration {{
                 position: absolute;
@@ -206,7 +203,7 @@ def create_cover_page(
                 <div class="decoration decoration-2"></div>
                 <div class="logo">ThinkiPlex</div>
                 {image_html}
-                <h1>{course_name_display}</h1>
+                <h1>{course_name}</h1>
                 <div class="subtitle">Course Resources</div>
                 <div class="divider"></div>
                 {f'<div class="author">By {author}</div>' if author else ""}
@@ -286,7 +283,7 @@ def create_toc_page(
     # Header with course name if provided
     header_html = ""
     if course_name:
-        header_html = f'<div class="course-name">{course_name}</div>'
+        header_html = f'<div class="course-name">{escape(course_name)}</div>'
 
     html_content = f"""
     <!DOCTYPE html>
@@ -446,7 +443,7 @@ def create_section_header(
     # Create the course name element if provided
     course_html = ""
     if course_name:
-        course_html = f'<div class="course-name">{course_name}</div>'
+        course_html = f'<div class="course-name">{escape(course_name)}</div>'
 
     # Create HTML for the section header
     html_content = f"""
