@@ -126,6 +126,16 @@ def test_chapters_have_their_name_and_their_own_files(downloads):
     assert "AWS Basics" in pages[2] and "The End" in pages[7]
 
 
+def test_a_second_course_has_its_own_chapter_names(downloads):
+    other = downloads.parents[1] / "other"
+    write_pdf(downloads / "1. Algebra/1.a/file-a.pdf", "MARK-A", 1)
+    write_pdf(other / "downloads/1. Biology/1.a/file-b.pdf", "MARK-B", 1)
+    maker = generator.PDFGenerator()
+    maker.generate_course_pdf("demo")
+    maker.generate_course_pdf("other")
+    assert pypdf.PdfReader(other / "other_resources.pdf").outline[0].title == "Biology"
+
+
 def test_nothing_is_left_behind(downloads, tmp_path, monkeypatch):
     (tmp_path / "temporary").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temporary"))

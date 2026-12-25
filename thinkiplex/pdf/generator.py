@@ -276,6 +276,7 @@ class PDFGenerator:
             List of PDF file paths in numerical order
         """
         pdf_files = []
+        self.module_titles = {}
 
         # Find the downloads directory
         base_dir = Path(self.config.config["global"]["base_dir"])
