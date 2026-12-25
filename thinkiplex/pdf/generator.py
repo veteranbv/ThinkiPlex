@@ -158,20 +158,12 @@ class PDFGenerator:
                 except Exception as e:
                     logger.warning(f"Error reading course JSON data: {e}")
                     
-            # Ensure course name is in proper title case
-            try:
-                words = course_name.split()
-                # Capitalize first letter of each word, except for common words that should be lowercase
-                lowercase_words = {'a', 'an', 'the', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'from', 'by', 'with', 'in', 'of'}
-                for i in range(len(words)):
-                    if i > 0 and words[i].lower() in lowercase_words:
-                        words[i] = words[i].lower()
-                    else:
-                        words[i] = words[i].capitalize()
-                course_name = " ".join(words)
-            except Exception:
-                # If formatting fails, just capitalize the string
-                course_name = " ".join(word.capitalize() for word in course_name.split())
+            # Words in small letters get a capital. The others are meant as they are, like "iOS".
+            lowercase_words = {'a', 'an', 'the', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'from', 'by', 'with', 'in', 'of'}
+            course_name = " ".join(
+                word[0].upper() + word[1:] if word.islower() and (i == 0 or word not in lowercase_words) else word
+                for i, word in enumerate(course_name.split())
+            )
             
             # Try to find course image
             course_image = None
@@ -323,7 +315,9 @@ class PDFGenerator:
             # Find all subdirectories in this module that aren't excluded
             subdirs = []
             for subdir in module_path.iterdir():
-                if subdir.is_dir() and subdir.name.lower() not in excluded_dirs:
+                # A stopped download leaves a hidden folder with files that are not whole.
+                hidden = subdir.name.startswith(".")
+                if subdir.is_dir() and not hidden and subdir.name.lower() not in excluded_dirs:
                     # Extract numeric prefix if available
                     subdir_num = 999  # Default high number for directories without numeric prefix
                     match = re.match(r"^(\d+)\.", subdir.name)
