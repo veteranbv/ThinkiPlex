@@ -32,14 +32,14 @@ session_types:
 ### Fields
 
 - `session-key`: A unique identifier for the session type (e.g., "live-session")
-- `pattern`: A regular expression to extract information (typically a session number) from directory names
+- `pattern`: A regular expression to extract information (typically a session number) from directory names. Without one, `template` is used for every directory with the key in its name
 - `template`: A template string for the description, which can use the following placeholders:
   - `{0}`, `{1}`, etc.: Captured groups from the regex pattern
   - `{title}`: The title of the episode
   - `{show_name}`: The name of the show/course
   - `{ep_num}`: The episode number
   - `{session_num}`: Same as `{0}` (the first captured group from the pattern)
-- `default_template`: A fallback template to use if the pattern doesn't match
+- `default_template`: A fallback template to use if the pattern doesn't match. It takes the same placeholders, except those for captured groups
 
 ## Examples
 

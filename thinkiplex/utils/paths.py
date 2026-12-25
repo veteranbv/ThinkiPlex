@@ -124,6 +124,11 @@ def sanitize_path_component(
     return sanitize_filename(segment, max_bytes=max_bytes, fallback=fallback)
 
 
+def course_folder_name(course_name: str) -> str:
+    """The folder of a course in data/courses. Its name can have characters that a folder cannot."""
+    return sanitize_path_component(course_name, fallback="course")
+
+
 def build_plex_episode_filename(
     show_name: str,
     season: str,

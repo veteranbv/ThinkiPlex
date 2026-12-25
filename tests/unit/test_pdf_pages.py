@@ -126,6 +126,13 @@ def test_chapters_have_their_name_and_their_own_files(downloads):
     assert "AWS Basics" in pages[2] and "The End" in pages[7]
 
 
+def test_course_whose_name_cannot_be_a_folder_gets_a_pdf(downloads):
+    write_pdf(downloads / "1. one/1.a/file-a.pdf", "MARK-A", 1)
+    assert generate_pdf("demo-") is True
+    assert "MARK-A" in "".join(read(downloads.parents[3])[0])
+    assert [path.name for path in downloads.parents[1].iterdir()] == ["demo"]
+
+
 def test_a_second_course_has_its_own_chapter_names(downloads):
     other = downloads.parents[1] / "other"
     write_pdf(downloads / "1. Algebra/1.a/file-a.pdf", "MARK-A", 1)

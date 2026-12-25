@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 from .pdf import PDFGenerator
 from .utils.config import Config, download_quality
-from .utils.paths import extract_course_slug
+from .utils.paths import course_folder_name, extract_course_slug
 from .utils.redaction import redact_secret
 
 # Load environment variables from .env file
@@ -681,7 +681,8 @@ def main() -> int:
     logger.info(f"Processing course: {course_name}")
 
     # Create course directories if they don't exist
-    course_dir = Path("data/courses") / course_name
+    course_folder = course_folder_name(course_name)
+    course_dir = Path("data/courses") / course_folder
     downloads_dir = course_dir / "downloads"
     plex_dir = course_dir / "plex"
     os.makedirs(course_dir, exist_ok=True)
@@ -733,7 +734,7 @@ def main() -> int:
         from thinkiplex.downloader.php_wrapper import PHPDownloader
         from thinkiplex.organizer import extract_course_audio
 
-        if videos and not PHPDownloader(base_dir=base_dir).get_course_data(course_name):
+        if videos and not PHPDownloader(base_dir=base_dir).get_course_data(course_folder):
             logger.error(f"No course data found for {course_name}.")
             return 1
         in_plex = extract_course_audio(

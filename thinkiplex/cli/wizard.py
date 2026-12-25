@@ -37,19 +37,21 @@ def ensure_dirs():
 def load_existing_config():
     """Load existing configuration if available."""
     config_file = Path("config/thinkiplex.yaml")
+    config = None
     if config_file.exists():
         with open(config_file, "r") as f:
-            return yaml.safe_load(f)
-    return {
-        "global": {
-            "base_dir": str(Path.cwd()),
-            "video_quality": "720p",
-            "extract_audio": True,
-            "audio_quality": 0,
-            "audio_format": "mp3",
-        },
-        "courses": {},
+            config = yaml.safe_load(f)
+    config = config or {}
+    # A section without any entry is None.
+    config["global"] = config.get("global") or {
+        "base_dir": str(Path.cwd()),
+        "video_quality": "720p",
+        "extract_audio": True,
+        "audio_quality": 0,
+        "audio_format": "mp3",
     }
+    config["courses"] = config.get("courses") or {}
+    return config
 
 
 # Validate course link

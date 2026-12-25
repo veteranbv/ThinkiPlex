@@ -132,6 +132,14 @@ def test_course_is_transcribed_after_the_organizer_named_its_plex_folder(course,
     assert SPOKEN in course.transcript.read_text()
 
 
+def test_course_is_transcribed_when_its_name_cannot_be_a_folder(course):
+    course.config["courses"] = {"demo-": course.config["courses"]["demo"]}
+    course.slug = "demo-"
+    done = course.run()
+    assert done.returncode == 0, done.stderr
+    assert SPOKEN in course.transcript.read_text()
+
+
 @pytest.mark.parametrize("start, end, shown", [
     (0, 900, "0:00:00.000 - 0:00:00.900"),
     (5_000, 65_000, "0:00:05.000 - 0:01:05.000"),

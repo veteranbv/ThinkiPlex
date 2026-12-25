@@ -81,6 +81,16 @@ def test_slides_become_a_video_unless_switched_off(program, platform, option, me
     assert (f"{FILES}/slide.png" in platform.asked) == merges
 
 
+@pytest.mark.parametrize("name, folder", [("demo-", "demo"), ("What is AI?", "What is AI")])
+def test_course_has_one_folder_when_its_name_cannot_be_one(program, platform, name, folder):
+    """It was downloaded into one folder and looked for in another."""
+    assert program.run("--course", name, name=name) == 0, program.output
+    courses = program.base / "data/courses"
+    assert {path.name for path in courses.iterdir()} == {"demo", folder}
+    assert (courses / folder / "downloads/demo.json").exists()
+    assert list((courses / folder).glob("plex/home-video/*/*/*.mp4"))
+
+
 def test_download_goes_on_when_the_configuration_has_a_mistake(program, platform):
     assert program.run(season=1) == 0, program.output
     assert f"{FILES}/slide.png" in platform.asked and "season" in program.output
@@ -103,20 +113,41 @@ FIRST = {"pattern": r"(\d+)\.first-(\w+)", "template": "Talk {0}: {title}"}
         ),
         ({"first": {"pattern": "first", "template": "A talk"}}, None, "A talk"),
         ({"first": {"pattern": "second", "default_template": "Some talk"}}, None, "Some talk"),
+        (
+            {"first": {"pattern": "second", "default_template": "About {title}, part {ep_num} of {show_name}"}},
+            None,
+            "About One, part 01 of Demo",
+        ),
+        ({"first": {"template": "All about {title}"}}, None, "All about One"),
+        ({"first": {"pattern": "second", "template": "Talk"}}, None, "First focusing on One. Part of the Demo course."),
+        ({"first": {"pattern": "first", "default_template": "Some talk"}}, None, "Some talk"),
         ({}, None, "Episode 01 of the Demo course."),
     ],
 )
 def test_session_types_describe_the_episodes(program, shared, course, description):
     assert describe(program, shared, course) == description
+    assert "session type" not in program.output  # Nothing in these is wrong.
 
 
 @pytest.mark.parametrize(
-    "wrong", [{"template": "{nope}"}, {"template": "{2}"}, {"template": "{"}, {"pattern": "("}]
+    "wrong",
+    [
+        {"template": "{nope}"},
+        {"template": "{2}"},
+        {"template": "{"},
+        {"pattern": "("},
+        {"pattern": "second", "default_template": "Talk {0}"},
+        {"pattern": 5},
+    ],
 )
 def test_session_type_with_a_mistake_is_named_and_the_course_reaches_plex(program, wrong):
     text = describe(program, {"first": {**FIRST, **wrong}}, None)
     assert text == "First focusing on One. Part of the Demo course."
     assert "session type first" in program.output
+
+
+def test_session_type_without_any_lines_does_not_stop_the_course(program):
+    assert describe(program, {"first": None}, None) == "First focusing on One. Part of the Demo course."
 
 
 def describe(program: Program, shared: dict, course: dict | None) -> str:

@@ -20,6 +20,7 @@ from thinkiplex.utils import Config
 from thinkiplex.utils.paths import (
     apply_media_permissions,
     build_plex_episode_filename,
+    course_folder_name,
     resolve_within,
     sanitize_filename,
     sanitize_path_component,
@@ -184,15 +185,14 @@ def describe_episode(
             f"{session_key.replace('-', ' ').title()} focusing on {title}. "
             f"Part of the {show_name} course."
         )
-        if "pattern" not in session_info:
-            return session_info.get("template", default)
         try:
-            match = re.search(session_info["pattern"], folder)
-            if not match or "template" not in session_info:
-                return session_info.get("default_template", default)
-            groups = match.groups()
-            return session_info["template"].format(*groups, session_num=(*groups, "")[0], **names)
-        except (re.error, IndexError, KeyError, ValueError) as e:
+            match = re.search(session_info.get("pattern", ""), folder)  # Without one, any folder fits.
+            kind = "template" if match and "template" in session_info else "default_template"
+            if kind not in session_info:
+                return default
+            groups = match.groups() if match else ()
+            return session_info[kind].format(*groups, session_num=(*groups, "")[0], **names)
+        except (re.error, AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
             logger.warning(f"The session type {session_key} in the configuration is wrong: {e!r}")
             return default
     return f"Episode {episode.number} of the {show_name} course."
@@ -539,7 +539,7 @@ def extract_course_audio(
         formatted_show_name = show_name
 
     # Create sanitized contained paths
-    safe_course_name = sanitize_path_component(course_name, fallback="course")
+    safe_course_name = course_folder_name(course_name)
     safe_show_name = sanitize_path_component(formatted_show_name, fallback=safe_course_name)
     safe_season = sanitize_path_component(season, fallback="01")
     course_root = resolve_within(base_dir / "data" / "courses", safe_course_name)
