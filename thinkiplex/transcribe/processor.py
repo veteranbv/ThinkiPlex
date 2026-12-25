@@ -200,7 +200,10 @@ class TranscriptionProcessor:
         # Find the first audio file
         audio_file = None
         for ext in [".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"]:
-            audio_files = list(audio_dir.glob(f"*{ext}"))
+            # A hidden file is one that ffmpeg has not finished.
+            audio_files = sorted(
+                file for file in audio_dir.glob(f"*{ext}") if not file.name.startswith(".")
+            )
             if audio_files:
                 audio_file = audio_files[0]
                 break
