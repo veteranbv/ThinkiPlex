@@ -10,6 +10,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import inquirer
 import yaml
@@ -78,6 +79,46 @@ def get_course_name_from_url(url):
         return ""
 
 
+def _is_same_course(link, other):
+    """Whether both links lead to the same course of the same school."""
+    try:
+        first, second = [
+            (urlsplit(url).hostname, extract_course_slug(url)) for url in (link, other)
+        ]
+    except ValueError:
+        return False
+    return first == second
+
+
+def validate_new_course(courses, link):
+    """Refuse a course that has an entry. A new one would replace its cookie and settings."""
+    validate_course_link({}, link)
+    for name, course in courses.items():
+        if link and _is_same_course(link, course.get("course_link", "")):
+            raise errors.ValidationError(
+                "",
+                reason=f"This course is set up as {name}. Press Ctrl+C, start again and edit it.",
+            )
+    return True
+
+
+def _free_name(name, courses):
+    """The name, or name-2 and so on if another course has it, such as one of another school."""
+    free, number = name, 2
+    while free in courses:
+        free, number = f"{name}-{number}", number + 1
+    return free
+
+
+def _ask(questions):
+    """Ask the questions. Ctrl+C leaves the wizard, and nothing is saved."""
+    answers = inquirer.prompt(questions)
+    if answers is None:
+        print("Nothing was changed.")
+        sys.exit(130)
+    return answers
+
+
 # Main wizard function
 def setup_wizard():
     """Run the setup wizard to configure ThinkiPlex."""
@@ -113,7 +154,7 @@ def setup_wizard():
         ),
     ]
 
-    answers = inquirer.prompt(questions)
+    answers = _ask(questions)
 
     if answers["action"] == "global":
         # Global settings
@@ -161,7 +202,7 @@ def setup_wizard():
             ),
         ]
 
-        global_answers = inquirer.prompt(global_questions)
+        global_answers = _ask(global_questions)
 
         # Update global settings
         config["global"].update(global_answers)
@@ -181,7 +222,7 @@ def setup_wizard():
             ),
         ]
 
-        edit_answers = inquirer.prompt(edit_questions)
+        edit_answers = _ask(edit_questions)
         selected_course = edit_answers["course"]
         course_config = config["courses"][selected_course]
 
@@ -234,7 +275,7 @@ def setup_wizard():
             ),
         ]
 
-        course_answers = inquirer.prompt(edit_course_questions)
+        course_answers = _ask(edit_course_questions)
 
         # Only update if link is provided
         if course_answers["course_link"]:
@@ -258,7 +299,7 @@ def setup_wizard():
             inquirer.Text(
                 "course_link",
                 message="Course link (e.g., https://example.thinkific.com/courses/take/course-name):",
-                validate=validate_course_link,
+                validate=lambda _, link: validate_new_course(config["courses"], link),
             ),
             inquirer.Text(
                 "show_name",
@@ -283,7 +324,7 @@ def setup_wizard():
                     ("360p", "360p"),
                     ("224p", "224p"),
                 ],
-                default=config["global"]["video_quality"],
+                default=download_quality(config["global"]),
             ),
             inquirer.Confirm(
                 "extract_audio",
@@ -302,13 +343,14 @@ def setup_wizard():
             ),
         ]
 
-        course_answers = inquirer.prompt(course_questions)
+        course_answers = _ask(course_questions)
 
         # Extract the course name from the URL to use as a key
         course_name = get_course_name_from_url(course_answers["course_link"])
         if not course_name:
             course_name = course_answers["show_name"].lower().replace(" ", "-")
-        
+        course_name = _free_name(course_name, config["courses"])
+
         # Add the course to the config
         config["courses"][course_name] = course_answers
         print(f"\nAdded course with identifier: {course_name}")
@@ -321,9 +363,6 @@ def setup_wizard():
     print("\nConfiguration saved to config/thinkiplex.yaml")
     
     if answers["action"] == "new":
-        course_name = get_course_name_from_url(course_answers["course_link"])
-        if not course_name:
-            course_name = course_answers["show_name"].lower().replace(" ", "-")
         print("\nYou can now process your course with:")
         print(f"  thinkiplex --course {course_name}")
     elif answers["action"] == "edit":
