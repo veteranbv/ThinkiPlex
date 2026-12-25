@@ -55,6 +55,33 @@ def test_failed_file_is_not_kept_and_is_fetched_next_time(platform, broken):
     assert platform.tracked() == ["Pdf 1"]
 
 
+PAGE = "text " * 40_000
+PAGES = {
+    "HtmlItem": {"html_item": {"html_text": PAGE}},
+    "Lesson": {"lesson": {"html_text": PAGE}},
+    "Multimedia": {"iframe": {"source_url": PAGE}},
+    "Quiz": {"questions": [{"id": 1, "position": 0, "prompt": PAGE, "text_explanation": ""}], "choices": []},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", PAGES)
+def test_page_that_does_not_fit_on_the_disk_is_fetched_next_time(platform, tmp_path, kind):
+    """The cut page counted as saved, so no later run fetched the rest."""
+    php, full = platform.php, tmp_path / "php"
+    # No file can grow past 64 KB here, and the write says so, like on a full disk.
+    full.write_text(f"#!/bin/bash\ntrap '' XFSZ\nulimit -f 64\nexec '{php}' \"$@\"\n")
+    full.chmod(0o755)
+    platform.php = str(full)
+    platform.add(kind, 1, PAGES[kind])
+    assert platform.run()["failed_items"] == [f"{kind} 1"], platform.output
+    assert platform.files() == {} and platform.tracked() == []
+
+    platform.php = php
+    assert platform.run()["new_items"] == [f"{kind} 1"]
+    saved = platform.files().values()
+    assert len(saved) == (2 if kind == "Quiz" else 1) and all(PAGE.encode() in page for page in saved)
+
+
 def test_stopped_run_leaves_no_half_file_under_the_real_name(platform):
     platform.add("Pdf", 1, pdf())
     platform.routes[f"{FILES}/notes.pdf"] = (200, b"whole file", "slow")

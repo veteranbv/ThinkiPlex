@@ -94,6 +94,7 @@ def test_long_names_of_one_item_stay_apart(platform):
         ("Intro & more", "intro-more.html", "intro-more.html"),
         ("?" * 230 + "Introduction", "introduction.html", "introduction.html"),
         ("Café", "café.html", "caf.html"),  # The name since the first version, so an update finds it.
+        ("Voilà/une idée", "voilà-une-idée.html", "voilune-ide.html"),
     ],
 )
 def test_page_of_a_lesson_is_an_html_file(platform, name, lesson, multimedia):
@@ -206,6 +207,9 @@ echo json_encode(array_map('filter_filename', json_decode(stream_get_contents(ST
         "x." + "y" * 300,
         "...",
         "v1.pdf",
+        "Così/università",
+        "País/uso",
+        "中/ui",
     ]
 )
 def test_any_name_becomes_one_that_every_step_can_use(php, tmp_path_factory, names):
@@ -217,5 +221,6 @@ def test_any_name_becomes_one_that_every_step_can_use(php, tmp_path_factory, nam
     for before, after in zip(names, json.loads(done.stdout), strict=True):
         assert len(after.encode()) <= 235, before
         assert not after.startswith((".", "-")) and not after.endswith((".", "-")) and "/" not in after
+        assert "?" not in after, before  # PHP puts one where a character was cut.
         if len(before) > 100 and before.isalnum() and before.isascii():
             assert after == before.lower()[:235]

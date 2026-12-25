@@ -153,6 +153,17 @@ function save_tracking($tracking_file, $tracking_data)
     }
 }
 
+// Save a page of the current item. A full disk cuts it, and then it must not count as saved.
+function save_page($name, $text)
+{
+    if (file_put_contents($name, $text) !== strlen($text)) {
+        if (is_file($name)) {
+            unlink($name);
+        }
+        report_failure("could not save " . $name);
+    }
+}
+
 // Ask the course site about one item.
 function course_api($path)
 {
@@ -253,9 +264,7 @@ function download_contents($datas, &$index)
                     }
 
                     $fname = str_replace(" ","-",$fname);
-                    $myfile = fopen($fname, "w");
-                    fwrite($myfile, $temp2);
-                    fclose($myfile);
+                    save_page($fname, $temp2);
                     chdir($prev_dir);
                     $index++;
                 }
@@ -287,7 +296,7 @@ function download_contents($datas, &$index)
                     if ($file_contents === false) {
                         report_failure("could not read " . $temp2);
                     } else {
-                        file_put_contents($fname, $file_contents);
+                        save_page($fname, $file_contents);
                     }
                     chdir($prev_dir);
                     $index++;
@@ -321,7 +330,7 @@ function download_contents($datas, &$index)
                     if(!empty($temp["lesson"]["html_text"])) {
                         echo "Saving HTML Text for ".$vname.PHP_EOL;
                         $html_fileName = page_name($vname);
-                        file_put_contents($html_fileName, $temp["lesson"]["html_text"]);
+                        save_page($html_fileName, $temp["lesson"]["html_text"]);
                     }
 
                     if(!empty($temp["download_files"])) {
@@ -382,13 +391,8 @@ function download_contents($datas, &$index)
                             }
                         }
                     }
-                    $myfile = fopen($qname, "w");
-                    fwrite($myfile, $file_contents_with_questions);
-                    fclose($myfile);
-
-                    $myfile = fopen($fname, "w");
-                    fwrite($myfile, $file_contents_with_answers);
-                    fclose($myfile);
+                    save_page($qname, $file_contents_with_questions);
+                    save_page($fname, $file_contents_with_answers);
 
                     chdir($prev_dir);
                     $index++;
