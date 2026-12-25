@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from thinkiplex.utils.config import Config
-from thinkiplex.utils.paths import extract_course_slug, resolve_within, sanitize_path_component
+from thinkiplex.utils.paths import course_folder_name, extract_course_slug, resolve_within
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def run_php_downloader(
         else:
             logger.error("No course link or JSON file specified")
             return False
-        course_name = sanitize_path_component(course_name, fallback="course")
+        course_name = course_folder_name(course_name)
         target_dir = resolve_within(base_dir / "data" / "courses", course_name, "downloads")
         os.makedirs(target_dir, exist_ok=True)
 
@@ -158,7 +158,7 @@ def run_php_downloader_docker(
         logger.error("No course name provided or could be extracted from the URL.")
         return False
 
-    safe_course_name = sanitize_path_component(course_name, fallback="course")
+    safe_course_name = course_folder_name(course_name)
 
     # Create the course data directory safely within data/courses
     course_data_dir = resolve_within(base_dir / "data" / "courses", safe_course_name, "downloads")
@@ -265,7 +265,7 @@ def run_php_downloader_docker_selective(
             course_name = "course"
 
     # Create the course data directory safely within data/courses
-    safe_course_name = sanitize_path_component(course_name, fallback="course")
+    safe_course_name = course_folder_name(course_name)
     course_data_dir = resolve_within(base_dir / "data" / "courses", safe_course_name, "downloads")
     os.makedirs(course_data_dir, exist_ok=True)
     logger.info(f"Ensuring course data directory exists: {course_data_dir}")

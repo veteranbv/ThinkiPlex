@@ -6,7 +6,8 @@
 \* non-empty output verification, atomic os.replace commit, and cleanup across
 \* process_videos_for_plex and MediaProcessor.add_video_metadata under source
 \* video updates, ffmpeg errors, empty outputs, and crashes.
-\* Session types only choose the description of a file, not which files are made.
+\* Session types only choose the description of a file, not which files are made:
+\* another description does not make a finished file again.
 EXTENDS Naturals
 
 CONSTANTS MaxRuns

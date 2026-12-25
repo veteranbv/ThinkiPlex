@@ -14,6 +14,7 @@ import pypdf
 
 from ..utils.config import Config
 from ..utils.logging import get_logger
+from ..utils.paths import course_folder_name
 from .converters import (
     convert_html_to_pdf,
     convert_markdown_to_pdf,
@@ -67,6 +68,7 @@ class PDFGenerator:
         # Get course info
         course_config = self.config.get_course_config(course_id)
         course_name = course_config.get("show_name", course_id)
+        course_id = course_folder_name(course_id)  # Below it is only used for the folder
         logger.info(f"Generating PDF for course: {course_name}")
 
         # Set output file path if not provided

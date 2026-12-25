@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 from ..utils.config import Config
 from ..utils.exceptions import TranscriptionError
 from ..utils.logging import get_logger
+from ..utils.paths import course_folder_name
 from .services.assemblyai_service import AssemblyAIService
 from .services.claude_service import ClaudeService
 
@@ -133,7 +134,7 @@ class TranscriptionProcessor:
         # Define paths
         if base_dir is None:
             base_dir = Path("data/courses")
-        course_dir = base_dir / course_name
+        course_dir = base_dir / course_folder_name(course_name)
 
         # The audio is next to the downloads, so what is in Plex does not matter here
         downloads_dir = course_dir / "downloads"

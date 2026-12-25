@@ -23,7 +23,8 @@ def _atomic_write_yaml(path: Path, data: Dict[str, Any], *, mode: int = 0o600) -
     """Atomically write YAML configuration to disk with restricted permissions."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    rendered = yaml.safe_dump(data, default_flow_style=False)
+    # The order counts: the first session type that fits a lesson describes it.
+    rendered = yaml.safe_dump(data, default_flow_style=False, sort_keys=False)
     tmp_path = target.parent / f".yaml.tmp-{os.getpid()}-{secrets.token_hex(8)}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):

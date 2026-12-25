@@ -103,6 +103,29 @@ def test_wizard_works_without_a_shared_quality(setup):
     assert setup.courses["baking"]["video_quality"] == "720p"
 
 
+@pytest.mark.parametrize("text", ["global:\n  base_dir: .\ncourses:\n", "global:\n  base_dir: .\n", "# empty\n", ""])
+def test_wizard_adds_a_course_to_a_file_without_one(setup, text):
+    """An empty `courses:` is what stays when the example course is deleted."""
+    setup.file.write_text(text)
+    link = "https://school.thinkific.com/courses/take/baking"
+    done = setup.run("--setup", action="new", course_link=link)
+    assert done.returncode == 0, done.stderr
+    assert list(setup.courses) == ["baking"]
+    assert setup.run("--update-auth", "--course", "baking", "--cookie-data", "new").returncode == 0
+
+
+@pytest.mark.parametrize("options", [("--setup",), ("--update-auth", "--course", "yoga", "--cookie-data", "new")])
+def test_saving_keeps_the_order_of_the_session_types(setup, options):
+    """The first one that fits a lesson describes it."""
+    kinds = {name: {"template": name} for name in ("workshop", "live-session", "practice", "call")}
+    config = {"global": {"base_dir": ".", "session_types": kinds}, "courses": {"yoga": {**YOGA, "session_types": kinds}}}
+    setup.file.write_text(yaml.safe_dump(config, sort_keys=False))
+    done = setup.run(*options, action="global")
+    assert done.returncode == 0, done.stderr
+    saved = yaml.safe_load(setup.file.read_text())["global"]["session_types"], setup.courses["yoga"]["session_types"]
+    assert [list(types) for types in saved] == [list(kinds), list(kinds)]
+
+
 @pytest.mark.parametrize(
     "answers",
     [
