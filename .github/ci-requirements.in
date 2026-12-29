@@ -4,10 +4,10 @@ ruff==0.17.8
 pyyaml==6.0.5
 zizmor==1.33.1
 pytest==9.2.0
-hypothesis==6.177.1
+hypothesis==6.179.0
 pydantic==2.14.4
 python-dotenv==1.2.4
 # The PDF tests read and write real files.
-markdown==3.11.4
+markdown==3.11.5
 pypdf==7.4.2
 weasyprint==70.0
