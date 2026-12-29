@@ -6,6 +6,7 @@ This module provides a Python wrapper for the PHP downloader.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -16,7 +17,6 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from thinkiplex.utils import Config
-from thinkiplex.utils.dotenv_writer import write_php_env_file
 from thinkiplex.utils.paths import extract_course_slug, resolve_within
 
 logger = logging.getLogger(__name__)
@@ -24,12 +24,10 @@ logger = logging.getLogger(__name__)
 
 def load_tracking_manifest(path: Path) -> Optional[Dict[str, Any]]:
     """Load a JSON object tracking manifest, returning None if missing or corrupt."""
-    if not path.is_file():
-        return None
     try:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -112,14 +110,24 @@ def sync_tracking_file(incoming_path: Path, target_path: Path) -> bool:
     return True
 
 
-def _cleanup_ephemeral_file(path: Path) -> None:
-    """Remove an ephemeral secret or scratch file if present."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        logger.warning("Failed to remove temporary file %s: %s", path, exc)
+def find_course(slug: str, config: Config) -> Tuple[str, str]:
+    """
+    Find the configured course that a course file belongs to.
+
+    The name in the config can differ from the link, and two sites can have a
+    course with the same slug. The cookie must not go to the wrong one.
+
+    Returns:
+        Name and link of the course
+    """
+    found = []
+    for name, course in config.get_courses().items():
+        with contextlib.suppress(ValueError):  # Another course may have a bad link.
+            if extract_course_slug(course["course_link"]) == slug:
+                found.append((name, course["course_link"]))
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} courses in the config have a link to {slug}, not 1")
+    return found[0]
 
 
 def _validate_course_folder(course_folder: str) -> str:
@@ -146,7 +154,7 @@ class PHPDownloader:
             base_dir: Base directory of the project
             config: Configuration object (optional)
         """
-        self.base_dir = Path(base_dir)
+        self.base_dir = Path(base_dir).resolve()
         self.config = config
         self.php_script = (
             self.base_dir / "thinkiplex" / "downloader" / "php" / "thinkidownloader3.php"
@@ -179,7 +187,13 @@ class PHPDownloader:
     def _php_course_dir_for(self, course_folder: str) -> Path:
         """Resolve the staging directory inside the PHP script directory."""
         safe_folder = _validate_course_folder(course_folder)
-        return resolve_within(self.php_script.parent, safe_folder)
+        root = self.php_script.parent
+        stage = resolve_within(root, safe_folder)
+        if stage == root:
+            raise ValueError("Refusing to stage in PHP root")
+        if stage != root / safe_folder or safe_folder.casefold() == "include":
+            raise ValueError("Unsafe PHP staging directory")
+        return stage
 
     def _stage_resume_tracking(self, downloads_dir: Path, php_course_dir: Path) -> None:
         """Merge durable and any in-progress staging tracking manifests before PHP runs.
@@ -222,71 +236,41 @@ class PHPDownloader:
         # Validate and extract course folder slug before touching the filesystem
         try:
             course_folder = extract_course_slug(course_link)
-            downloads_dir = self._downloads_dir_for(course_folder)
-            php_course_dir = self._php_course_dir_for(course_folder)
         except ValueError as e:
             logger.error(f"Invalid course link: {e}")
             return False
+        return self._run_local(course_folder, course_link, client_date, cookie_data, video_quality)
 
-        # Check if PHP is installed
-        try:
-            subprocess.run(["php", "--version"], check=True, capture_output=True)
-        except (subprocess.SubprocessError, FileNotFoundError):
-            logger.error("PHP is not installed or not in the PATH. Cannot download course.")
+    def _run_local(
+        self, folder: str, link: str, client_date: str, cookie_data: str, quality: str
+    ) -> bool:
+        """PHP uses getcwd() for media and tracking, and getenv() for credentials."""
+        if not self.php_script.is_file():
+            logger.error("PHP script not found: %s", self.php_script)
             return False
 
-        # Check if the PHP script exists
-        if not self.php_script.exists():
-            logger.error(f"PHP script not found: {self.php_script}")
+        try:
+            stage = self._php_course_dir_for(folder)
+            stage.mkdir(parents=True, exist_ok=True)
+            self._stage_resume_tracking(self._downloads_dir_for(folder), stage)
+        except Exception as exc:
+            logger.error("Cannot stage resume tracking: %s", exc)
             return False
 
-        os.makedirs(php_course_dir, exist_ok=True)
-
-        # Merge existing durable tracking with any leftover partial-run staging tracking
+        env = {
+            **os.environ,
+            "TARGET_DIR": str(stage),
+            "COURSE_LINK": link,
+            "CLIENT_DATE": client_date,
+            "COOKIE_DATA": cookie_data,
+            "VIDEO_DOWNLOAD_QUALITY": quality,
+        }
         try:
-            self._stage_resume_tracking(downloads_dir, php_course_dir)
-        except Exception as e:
-            logger.warning(f"Failed to stage tracking manifest: {e}")
-
-        php_env_file = self.php_script.parent / ".env"
-
-        # Atomically write ephemeral 0600 .env file with provided parameters
-        try:
-            write_php_env_file(
-                php_env_file,
-                course_link=course_link,
-                client_date=client_date,
-                cookie_data=cookie_data,
-                video_quality=video_quality,
-            )
-        except Exception as e:
-            logger.error(f"Error creating environment file: {e}")
+            subprocess.run(["php", str(self.php_script), link], check=True, cwd=stage, env=env)
+            return self._move_downloaded_course(folder)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.error("PHP download failed: %s", exc)
             return False
-
-        prev_dir = os.getcwd()
-
-        # Run the PHP script
-        try:
-            os.chdir(self.php_script.parent)
-            subprocess.run(["php", str(self.php_script), course_link], check=True)
-            logger.info("PHP downloader completed successfully")
-
-            # Move downloaded media and merge tracking atomically before cleanup
-            if not self._move_downloaded_course(course_folder):
-                logger.error("Failed to commit downloaded course files safely.")
-                return False
-
-            # Remove any legacy root tracking file from the PHP directory if present
-            old_tracking_file = self.php_script.parent / ".download_tracking"
-            _cleanup_ephemeral_file(old_tracking_file)
-
-            return True
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Error running PHP downloader: {e}")
-            return False
-        finally:
-            os.chdir(prev_dir)
-            _cleanup_ephemeral_file(php_env_file)
 
     def download_selective(
         self,
@@ -309,18 +293,6 @@ class PHPDownloader:
         """
         logger.info(f"Downloading selective content from: {json_file}")
 
-        # Check if PHP is installed
-        try:
-            subprocess.run(["php", "--version"], check=True, capture_output=True)
-        except (subprocess.SubprocessError, FileNotFoundError):
-            logger.error("PHP is not installed or not in the PATH. Cannot download course.")
-            return False
-
-        # Check if the PHP script exists
-        if not self.php_script.exists():
-            logger.error(f"PHP script not found: {self.php_script}")
-            return False
-
         # Check if the JSON file exists
         if not json_file.exists():
             logger.error(f"JSON file not found: {json_file}")
@@ -331,6 +303,8 @@ class PHPDownloader:
             with open(json_file, "r", encoding="utf-8") as f:
                 course_data = json.load(f)
                 course_folder = _validate_course_folder(str(course_data["course"]["slug"]))
+                config = self.config or Config(str(self.base_dir / "config" / "thinkiplex.yaml"))
+                _, course_link = find_course(course_folder, config)
                 target_dir = self._downloads_dir_for(course_folder)
         except Exception as e:
             logger.error(f"Error reading JSON file: {e}")
@@ -341,7 +315,7 @@ class PHPDownloader:
 
         # Set up environment variables
         env = os.environ.copy()
-        env["COURSE_LINK"] = ""  # Not used for selective download
+        env["COURSE_LINK"] = course_link
         env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
@@ -350,17 +324,13 @@ class PHPDownloader:
         env["TARGET_DIR"] = str(target_dir)
         env["JSON_FILE"] = str(json_file.absolute())
 
-        # Change to the PHP script directory
-        prev_dir = os.getcwd()
-        os.chdir(self.php_script.parent)
-
         try:
             # Run docker compose for selective download
-            cmd = ["docker", "compose", "-f", "compose.selective.yaml", "up"]
-            result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+            cmd = ["docker", "compose", "-f", "compose.selective.yaml", "up", "--exit-code-from", "thinkidownloader"]
+            result = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=self.php_script.parent)
 
             if result.returncode != 0:
-                logger.error(f"Error running Docker Compose: {result.stderr}")
+                logger.error("Docker Compose exited with %s", result.returncode)
                 return False
 
             logger.info("PHP downloader completed successfully")
@@ -368,9 +338,6 @@ class PHPDownloader:
         except Exception as e:
             logger.error(f"Error running PHP downloader: {e}")
             return False
-        finally:
-            # Change back to the previous directory
-            os.chdir(prev_dir)
 
     def _move_downloaded_course(self, course_folder: str) -> bool:
         """
@@ -521,87 +488,18 @@ class PHPDownloader:
         try:
             safe_folder = _validate_course_folder(course_folder)
             course_dir = resolve_within(self.base_dir / "data" / "courses", safe_folder)
-            downloads_dir = self._downloads_dir_for(safe_folder)
-            php_course_dir = self._php_course_dir_for(safe_folder)
+            downloads = self._downloads_dir_for(safe_folder)
+            slug = extract_course_slug(course_link)
         except ValueError as e:
-            logger.error(f"Invalid course folder: {e}")
+            logger.error(f"Invalid course folder or link: {e}")
             return False
 
-        # Check if PHP is installed
-        try:
-            subprocess.run(["php", "--version"], check=True, capture_output=True)
-        except (subprocess.SubprocessError, FileNotFoundError):
-            logger.error("PHP is not installed or not in the PATH. Cannot check for updates.")
+        # PHP writes the JSON beside the media. Older courses kept it one level up.
+        if not (downloads / f"{slug}.json").is_file() and not (course_dir / f"{safe_folder}.json").is_file():
+            logger.error("Course JSON file not found for %s", safe_folder)
             return False
 
-        # Check if the PHP script exists
-        if not self.php_script.exists():
-            logger.error(f"PHP script not found: {self.php_script}")
-            return False
-
-        json_file = course_dir / f"{safe_folder}.json"
-
-        # Check if the course directory exists
-        if not course_dir.exists():
-            logger.error(f"Course directory not found: {course_dir}")
-            return False
-
-        # Check if the JSON file exists
-        if not json_file.exists():
-            logger.error(f"Course JSON file not found: {json_file}")
-            return False
-
-        os.makedirs(php_course_dir, exist_ok=True)
-
-        # Merge existing durable tracking with any leftover partial-run staging tracking
-        try:
-            self._stage_resume_tracking(downloads_dir, php_course_dir)
-        except Exception as e:
-            logger.warning(f"Failed to stage tracking manifest: {e}")
-
-        # Copy the JSON file to the course directory in the PHP directory
-        php_json_file = php_course_dir / json_file.name
-        shutil.copy2(json_file, php_json_file)
-
-        php_env_file = self.php_script.parent / ".env"
-
-        # Atomically write ephemeral 0600 .env file with provided parameters
-        try:
-            write_php_env_file(
-                php_env_file,
-                course_link=course_link,
-                client_date=client_date,
-                cookie_data=cookie_data,
-                video_quality=video_quality,
-            )
-        except Exception as e:
-            logger.error(f"Error creating environment file: {e}")
-            _cleanup_ephemeral_file(php_json_file)
-            return False
-
-        prev_dir = os.getcwd()
-
-        # Run the PHP script
-        try:
-            os.chdir(self.php_script.parent)
-            subprocess.run(["php", str(self.php_script), course_link], check=True)
-            logger.info("PHP downloader completed successfully")
-
-            if not self._move_downloaded_course(safe_folder):
-                logger.error("Failed to commit updated course files safely.")
-                return False
-
-            old_tracking_file = self.php_script.parent / ".download_tracking"
-            _cleanup_ephemeral_file(old_tracking_file)
-
-            return True
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Error running PHP downloader: {e}")
-            return False
-        finally:
-            os.chdir(prev_dir)
-            _cleanup_ephemeral_file(php_env_file)
-            _cleanup_ephemeral_file(php_json_file)
+        return self._run_local(safe_folder, course_link, client_date, cookie_data, video_quality)
 
     def _compare_course_data(self, current_data: Dict[str, Any], new_data: Dict[str, Any]) -> bool:
         """
@@ -690,6 +588,7 @@ class PHPDownloader:
         cookie_data: str,
         video_quality: str = "720",
         check_updates_only: bool = False,
+        client_date: str = "",
     ) -> Tuple[int, str]:
         """
         Run the PHP script using Docker.
@@ -699,6 +598,7 @@ class PHPDownloader:
             cookie_data: Cookie data for authentication
             video_quality: Video quality to download
             check_updates_only: Whether to only check for updates without downloading
+            client_date: Client date for authentication
 
         Returns:
             Tuple of (return code, output)
@@ -712,22 +612,14 @@ class PHPDownloader:
         # Set up environment variables
         env = os.environ.copy()
         env["COURSE_LINK"] = course_url
-        env["CLIENT_DATE"] = ""
+        env["CLIENT_DATE"] = client_date
         env["COOKIE_DATA"] = cookie_data
         env["VIDEO_DOWNLOAD_QUALITY"] = video_quality
         env["CHECK_UPDATES_ONLY"] = str(check_updates_only).lower()
         env["COURSE_NAME"] = course_folder
         env["TARGET_DIR"] = str(target_dir)
 
-        # Change to the PHP script directory
-        prev_dir = os.getcwd()
-        os.chdir(self.php_script.parent)
-
-        try:
-            # Run docker compose
-            cmd = ["docker", "compose", "-f", "compose.yaml", "up"]
-            result = subprocess.run(cmd, capture_output=True, text=True, env=env)
-            return result.returncode, result.stdout
-        finally:
-            # Change back to the previous directory
-            os.chdir(prev_dir)
+        # Run docker compose
+        cmd = ["docker", "compose", "-f", "compose.yaml", "up", "--exit-code-from", "thinkidownloader"]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=self.php_script.parent)
+        return result.returncode, result.stdout

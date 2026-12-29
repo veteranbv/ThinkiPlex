@@ -12,9 +12,8 @@ from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
-from weasyprint import HTML
-
 from ..utils.logging import get_logger
+from .render import render_pdf
 
 logger = get_logger()
 
@@ -55,10 +54,11 @@ def create_cover_page(
 
     # Image HTML if available
     image_html = ""
-    if course_image and Path(course_image).exists():
+    cover = Path(course_image) if course_image else None
+    if cover and cover.is_file() and not cover.is_symlink():
         image_html = f"""
         <div class="course-image">
-            <img src="{Path(course_image).resolve().as_uri()}" alt="{course_name} Cover Image">
+            <img src="thinkiplex:cover" alt="{course_name} Cover Image">
         </div>
         """
 
@@ -216,7 +216,7 @@ def create_cover_page(
 
     # Convert HTML to PDF
     try:
-        HTML(string=html_content).write_pdf(output_file)
+        render_pdf(html_content, output_file, cover)
         logger.info(f"Created cover page: {output_file}")
         return Path(output_file)
     except Exception as e:
@@ -250,13 +250,14 @@ def create_toc_page(
         output_file = Path(output_file)
 
     # Create HTML for the TOC page
+    title = escape(title)
     toc_items = ""
-    current_level = -1
+    current_level: Union[int, str] = -1
 
     for section in sections:
         level = section.get("level", 0)
-        section_title = section.get("title", "")
-        page_num = section.get("page", "")
+        section_title = escape(str(section.get("title", "")))
+        page_num = escape(str(section.get("page", "")))
         
         # For module-level entries (level 0)
         if level == 0:
@@ -268,7 +269,7 @@ def create_toc_page(
         else:
             # For content-level entries (level 1, 2, etc.)
             dot_leaders = '<span class="dots"></span>'
-            indent_class = f"level-{level}"
+            indent_class = f"level-{escape(str(level))}"
             
             toc_items += f"""
             <div class="toc-item {indent_class}">
@@ -409,7 +410,7 @@ def create_toc_page(
 
     # Convert HTML to PDF
     try:
-        HTML(string=html_content).write_pdf(output_file)
+        render_pdf(html_content, output_file)
         logger.info(f"Created TOC page: {output_file}")
         return Path(output_file)
     except Exception as e:
@@ -445,6 +446,7 @@ def create_section_header(
     if course_name:
         course_html = f'<div class="course-name">{escape(course_name)}</div>'
 
+    section_title = escape(section_title)
     # Create HTML for the section header
     html_content = f"""
     <!DOCTYPE html>
@@ -554,7 +556,7 @@ def create_section_header(
 
     # Convert HTML to PDF
     try:
-        HTML(string=html_content).write_pdf(output_file)
+        render_pdf(html_content, output_file)
         logger.info(f"Created section header: {output_file}")
         return Path(output_file)
     except Exception as e:

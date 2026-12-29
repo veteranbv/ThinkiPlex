@@ -10,14 +10,33 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..utils.exceptions import FileSystemError, MediaProcessingError
 from ..utils.logging import get_logger
 from ..utils.parallel import parallel_map
 from ..utils.paths import apply_media_permissions
+from .audio import _quality_options
 
 logger = get_logger()
+
+AUDIO_ENCODERS = {"mp3": "libmp3lame", "aac": "aac", "flac": "flac", "ogg": "libvorbis"}
+
+
+def copy_media(source: Path, target: Path) -> None:
+    """Publish a complete copy without exposing a partial file to Plex."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".thinkiplex.tmp-", delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        shutil.copy2(source, staged)
+        size = staged.stat().st_size
+        if not size or size != source.stat().st_size:
+            raise OSError("Empty or incomplete media copy")
+        apply_media_permissions(staged, target, source)
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 class MediaProcessor:
@@ -86,11 +105,7 @@ class MediaProcessor:
             FileSystemError: If the file cannot be copied
         """
         try:
-            # Ensure target directory exists
-            os.makedirs(os.path.dirname(target_path), exist_ok=True)
-
-            # Copy the file
-            shutil.copy2(source_path, target_path)
+            copy_media(Path(source_path), Path(target_path))
             logger.info(f"Copied {source_path} to {target_path}")
 
             return True
@@ -184,10 +199,10 @@ class MediaProcessor:
                 video_path,
                 "-vn",
                 "-c:a",
-                f"lib{self.audio_format}",
-                "-q:a",
-                str(self.audio_quality),
+                AUDIO_ENCODERS[self.audio_format],
             ]
+            if self.audio_format != "flac":
+                cmd.extend(_quality_options(self.audio_format, int(self.audio_quality)))
 
             # Add metadata arguments
             for key, value in metadata.items():
@@ -260,7 +275,7 @@ class MediaProcessor:
             raise
 
     def process_episodes_parallel(
-        self, episodes_data: List[Dict[str, any]], max_workers: int = 4
+        self, episodes_data: List[Dict[str, Any]], max_workers: int = 4
     ) -> List[bool]:
         """Process multiple episodes in parallel.
 
@@ -275,7 +290,7 @@ class MediaProcessor:
             List of results (True for success, False for failure)
         """
 
-        def process_episode_worker(data: Dict[str, any]) -> bool:
+        def process_episode_worker(data: Dict[str, Any]) -> bool:
             try:
                 return self.process_episode(
                     data["video_path"], data["plex_path"], data["audio_dir"], data["metadata"]
@@ -295,7 +310,7 @@ class MediaProcessor:
         return results
 
     def extract_audio_batch(
-        self, videos: List[Tuple[str, str, Dict[str, any]]], max_workers: int = 4
+        self, videos: List[Tuple[str, str, Dict[str, Any]]], max_workers: int = 4
     ) -> List[bool]:
         """Extract audio from multiple videos in parallel.
 
@@ -306,7 +321,7 @@ class MediaProcessor:
             List of results (True for success, False for failure)
         """
 
-        def extract_worker(data: Tuple[str, str, Dict[str, any]]) -> bool:
+        def extract_worker(data: Tuple[str, str, Dict[str, Any]]) -> bool:
             video_path, audio_path, metadata = data
             try:
                 return self.extract_audio_from_video(video_path, audio_path, metadata)

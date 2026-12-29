@@ -1,6 +1,7 @@
 ---- MODULE PlexMediaSyncLifecycle ----
 \* @covers: thinkiplex/organizer/audio.py
 \* @covers: thinkiplex/organizer/media.py
+\* @covers: thinkiplex/organizer/main.py
 \*
 \* Models per-file freshness checks, unique sibling temporary output staging,
 \* non-empty output verification, atomic os.replace commit, and cleanup across
@@ -71,6 +72,8 @@ PerFileFreshSkip == \* thinkiplex/organizer/audio.py:659-678
     /\ UNCHANGED <<sourceVer, destState, stagedState, strayTemp, runs, faultsLeft>>
 
 \* Target is absent or stale (destState /= sourceVer): allocate unique sibling temp file.
+\* copy_media uses the same staged publication protocol. A short copy
+\* takes the failure path before publication. thinkiplex/organizer/media.py:26-39
 AllocateStagedTemp == \* thinkiplex/organizer/audio.py:681-687
     /\ phase = "checking_file"
     /\ destState /= sourceVer
@@ -135,7 +138,9 @@ AtomicReplaceCommit == \* thinkiplex/organizer/audio.py:725-726
     /\ UNCHANGED <<sourceVer, strayTemp, runs, faultsLeft>>
 
 \* MediaProcessor.add_video_metadata atomic in-place metadata rewrite via unique sibling temp.
-MetadataRewriteCommit == \* thinkiplex/organizer/media.py:115-145
+\* The procedural organizer also rejects empty output before replacement.
+\* thinkiplex/organizer/main.py:449-470
+MetadataRewriteCommit == \* thinkiplex/organizer/media.py:130-160
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ runs < MaxRuns
@@ -144,7 +149,7 @@ MetadataRewriteCommit == \* thinkiplex/organizer/media.py:115-145
 
 \* MediaProcessor.add_video_metadata failure or empty output leaves destState intact
 \* and cleans up temp.
-MetadataRewriteFail == \* thinkiplex/organizer/media.py:146-154
+MetadataRewriteFail == \* thinkiplex/organizer/media.py:161-169
     /\ phase = "done"
     /\ destState \in {"v1", "v2"}
     /\ faultsLeft > 0

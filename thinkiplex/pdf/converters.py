@@ -6,14 +6,16 @@ This module provides functions to convert various file types to PDF format.
 
 import os
 import tempfile
+from html import escape
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
 import markdown
 import pypdf
-from weasyprint import HTML
 
 from ..utils.logging import get_logger
+from ..utils.paths import apply_media_permissions
+from .render import render_pdf
 
 logger = get_logger()
 
@@ -43,13 +45,9 @@ def normalize_pdf_page_size(
     if not pdf_file.exists():
         raise FileNotFoundError(f"PDF file not found: {pdf_file}")
     
-    # If output file is not specified, use a temporary file
-    if output_file is None:
-        fd, output_file = tempfile.mkstemp(suffix=".pdf")
-        os.close(fd)
-    else:
-        output_file = Path(output_file)
-    
+    target = Path(output_file) if output_file is not None else None
+    staged = None
+
     # Standard paper sizes in points (width, height)
     standard_paper_sizes = {
         # US sizes
@@ -106,18 +104,32 @@ def normalize_pdf_page_size(
                     ),
                 )
 
-            # Write the output PDF
-            with open(output_file, 'wb') as out_f:
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent if target else None, suffix=".pdf", delete=False
+            ) as out_f:
+                staged = Path(out_f.name)
                 writer.write(out_f)
-            
-            logger.info(f"Normalized PDF page size: {output_file}")
-            return Path(output_file)
-            
+
+        if not staged.stat().st_size:
+            raise OSError("PDF writer produced an empty file")
+        if target is None:
+            result = staged
+            staged = None
+            return result
+        apply_media_permissions(staged, target, pdf_file)
+        os.replace(staged, target)
+        return target
     except Exception as e:
         logger.error(f"Error normalizing PDF page size: {e}")
-        if output_file != pdf_file:
-            # If we were creating a new file and there was an error, just return the original
-            return pdf_file
+        return pdf_file
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
+def _css_string(value: str) -> str:
+    """Hex escapes also keep literal HTML end tags out of the style element."""
+    return "".join(f"\\{ord(char):x} " for char in value)
 
 
 def convert_markdown_to_pdf(
@@ -165,7 +177,7 @@ def convert_markdown_to_pdf(
     <html>
     <head>
         <meta charset="utf-8">
-        <title>{markdown_file.stem}</title>
+        <title>{escape(markdown_file.stem)}</title>
         <style>
             body {{
                 font-family: Arial, sans-serif;
@@ -234,7 +246,7 @@ def convert_markdown_to_pdf(
                 size: letter;
                 margin: 2cm;
                 @top-center {{
-                    content: "{markdown_file.stem}";
+                    content: "{_css_string(markdown_file.stem)}";
                     font-size: 9pt;
                     color: #7f8c8d;
                     font-style: italic;
@@ -265,7 +277,7 @@ def convert_markdown_to_pdf(
 
     # Convert HTML to PDF
     try:
-        HTML(string=styled_html).write_pdf(output_file)
+        render_pdf(styled_html, output_file)
         logger.info(f"Converted markdown to PDF: {output_file}")
         return output_file
     except Exception as e:
@@ -307,7 +319,7 @@ def convert_html_to_pdf(
     <html>
     <head>
         <meta charset="utf-8">
-        <title>{html_file.stem}</title>
+        <title>{escape(html_file.stem)}</title>
         <style>
             body {{
                 font-family: Arial, sans-serif;
@@ -330,7 +342,7 @@ def convert_html_to_pdf(
                 size: letter;
                 margin: 2cm;
                 @top-center {{
-                    content: "{html_file.stem}";
+                    content: "{_css_string(html_file.stem)}";
                     font-size: 9pt;
                     color: #7f8c8d;
                     font-style: italic;
@@ -361,7 +373,7 @@ def convert_html_to_pdf(
 
     # Convert HTML to PDF
     try:
-        HTML(string=styled_html).write_pdf(output_file)
+        render_pdf(styled_html, output_file)
         logger.info(f"Converted HTML to PDF: {output_file}")
         return output_file
     except Exception as e:
@@ -403,7 +415,7 @@ def convert_text_to_pdf(
     <html>
     <head>
         <meta charset="utf-8">
-        <title>{text_file.stem}</title>
+        <title>{escape(text_file.stem)}</title>
         <style>
             body {{
                 font-family: monospace;
@@ -416,7 +428,7 @@ def convert_text_to_pdf(
                 size: letter;
                 margin: 2cm;
                 @top-center {{
-                    content: "{text_file.stem}";
+                    content: "{_css_string(text_file.stem)}";
                     font-size: 9pt;
                     color: #7f8c8d;
                     font-style: italic;
@@ -440,14 +452,14 @@ def convert_text_to_pdf(
         </style>
     </head>
     <body>
-        {text_content.replace("<", "&lt;").replace(">", "&gt;")}
+        {escape(text_content)}
     </body>
     </html>
     """
 
     # Convert HTML to PDF
     try:
-        HTML(string=html_content).write_pdf(output_file)
+        render_pdf(html_content, output_file)
         logger.info(f"Converted text to PDF: {output_file}")
         return output_file
     except Exception as e:

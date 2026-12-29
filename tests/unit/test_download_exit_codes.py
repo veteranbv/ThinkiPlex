@@ -348,3 +348,21 @@ def test_run_docker_uses_docker(program, platform):
     assert program.run("--run-docker", "--run-php", LINK, *SESSION) == 0, program.output
     assert platform.asked == []
     assert (program.base / "calls").read_text().startswith(LINK + " compose ")
+
+
+@pytest.mark.parametrize("slug", ["a/b", "a\\b", "a..b", "", "."])
+def test_php_rejects_unsafe_course_slug(platform, slug):
+    platform.course["course"]["slug"] = slug
+    assert platform.run_script(LINK) == 1
+    assert "invalid course slug" in platform.output
+    assert not platform.files()
+
+
+def test_multimedia_keeps_non_http_source_as_text(platform):
+    page = platform.folder / "example.html"
+    page.write_text("fixture")
+    item = platform.add("Multimedia", 4, {"iframe": {"source_url": page.as_uri()}})
+    platform.course["chapters"][0]["content_ids"] = [item["id"]]
+    assert platform.run_script(LINK) == 0, platform.output
+    (saved,) = platform.course_dir.rglob("*.html")
+    assert saved.read_text() == page.as_uri()
