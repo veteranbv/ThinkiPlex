@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from thinkiplex.organizer.media import copy_media
 from thinkiplex.utils.paths import (
     apply_media_permissions,
     build_plex_episode_filename,
@@ -171,7 +172,7 @@ def process_video_lesson(
 
     # Copy the video file to the Plex directory
     logger.info(f"Copying video file to: {plex_file}")
-    shutil.copy2(video_file, plex_file)
+    copy_media(Path(video_file), plex_file)
 
     # Add metadata to the video file
     add_video_metadata(
@@ -448,6 +449,10 @@ def add_video_metadata(
     try:
         # Run the FFmpeg command
         subprocess.run(cmd, check=True, capture_output=True)
+
+        if not temp_file.stat().st_size:
+            logger.error("ffmpeg produced an empty video")
+            return
 
         # Restore original file permissions before atomic swap
         apply_media_permissions(temp_file, video_file)

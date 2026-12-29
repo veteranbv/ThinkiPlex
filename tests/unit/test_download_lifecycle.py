@@ -177,3 +177,74 @@ def test_sample_relative_base_dir_template_resolves_and_rejects_escape(tmp_path:
     cfg.set("global.base_dir", "./../../escape/{course_name}")
     with pytest.raises(ValueError):
         downloader._downloads_dir_for("demo-course")
+
+
+@pytest.mark.parametrize("update", [False, True])
+def test_local_php_uses_staged_cwd_and_env(tmp_path, update):
+    downloader, root = _setup_downloader(tmp_path)
+    course = tmp_path / "data/courses/demo"
+    course.mkdir()
+    (course / "demo.json").write_text("{}")
+    legacy = root / ".download_tracking"
+    legacy.write_text("keep")
+    link = "https://school.example/courses/take/demo"
+    before = Path.cwd()
+
+    def php(cmd, *, check, cwd, env):
+        assert check and cmd == ["php", str(downloader.php_script), link]
+        assert cwd == root / "demo" and Path.cwd() == before
+        assert env["TARGET_DIR"] == str(cwd)
+        assert env["COURSE_LINK"] == link
+        assert env["VIDEO_DOWNLOAD_QUALITY"] == "540p"
+        assert env["CLIENT_DATE"] == "fixture-date" and env["COOKIE_DATA"] == "fixture-cookie"
+        assert not (root / ".env").exists()
+        (cwd / "clip.mp4").write_bytes(b"clip")
+        (cwd / ".download_tracking").write_text('{"L1":1}')
+
+    args = (link, "fixture-date", "fixture-cookie", "540p")
+    with patch("subprocess.run", side_effect=php) as run:
+        if update:
+            assert downloader.check_for_updates("demo", *args)
+        else:
+            assert downloader.download_course(*args)
+    run.assert_called_once()
+    assert legacy.read_text() == "keep"
+    assert (course / "downloads/clip.mp4").read_bytes() == b"clip"
+    assert json.loads((course / "downloads/.download_tracking").read_text()) == {"L1": 1}
+
+
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("fault", ["read", "write"])
+def test_failed_staging_never_runs_php(tmp_path, update, fault):
+    downloader, root = _setup_downloader(tmp_path)
+    course = tmp_path / "data/courses/demo"
+    (course / "downloads").mkdir(parents=True)
+    (course / "demo.json").write_text("{}")
+    manifest = course / "downloads/.download_tracking"
+    manifest.write_text('{"L1":1}')
+    stage = root / "demo"
+    stage.mkdir()
+    (stage / "clip.mp4").write_bytes(b"partial")
+    link = "https://school.example/courses/take/demo"
+    operation = "builtins.open" if fault == "read" else "thinkiplex.downloader.php_wrapper.atomic_write_json"
+    with patch(operation, side_effect=OSError("disk error")), patch("subprocess.run") as run:
+        if update:
+            assert not downloader.check_for_updates("demo", link)
+        else:
+            assert not downloader.download_course(link)
+    run.assert_not_called()
+    assert (stage / "clip.mp4").read_bytes() == b"partial"
+    assert manifest.read_text() == '{"L1":1}'
+
+
+def test_update_uses_json_from_previous_download(tmp_path):
+    downloader, _ = _setup_downloader(tmp_path)
+    link = "https://school.example/courses/take/demo"
+
+    def php(cmd, *, cwd, **kwargs):
+        (cwd / "demo.json").write_text("{}")
+
+    with patch("subprocess.run", side_effect=php) as run:
+        assert downloader.download_course(link)
+        assert downloader.check_for_updates("demo", link)
+    assert run.call_count == 2

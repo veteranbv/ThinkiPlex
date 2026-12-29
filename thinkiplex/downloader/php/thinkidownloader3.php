@@ -80,11 +80,17 @@ if(in_array("--json", $argv) && isset($argv[2])) {
 	$contentsdata = $data["contents"];
 	echo "Fetching Course Contents... Please Wait...".PHP_EOL;
 
+	// Reject ambiguous names before writing anything for this course.
+	$course_id = $data["course"]["slug"];
+	if (!is_string($course_id) || !preg_match('/\A[\pL\pN_-][\pL\pN_.-]*\z/u', $course_id)
+		|| strpos($course_id, '..') !== false || strlen($course_id) > MAX_NAME_BYTES) {
+		fail("invalid course slug");
+	}
+
 	// Initialize course directory
 	init_course($data);
 
 	// Save course data directly in the working directory
-	$course_id = $data["course"]["slug"];
 	if (file_put_contents($course_id.".json", $response) !== strlen($response)) {
 		fail("could not save " . $course_id . ".json");
 	}

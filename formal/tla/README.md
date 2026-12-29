@@ -3,6 +3,10 @@
 This directory contains executable TLA+ models for ThinkiPlex's highest-risk
 stateful workflows: download resume / tracking-manifest durability / ephemeral
 `.env` secret custody, and Plex media sync / atomic staging / metadata rewrite.
+Local PHP runs use the staged directory as both cwd and TARGET_DIR and pass
+credentials in the child environment. The model also retains a separate
+branch for the private dotenv writer. A failed staging attempt starts no PHP
+process and leaves both manifests available for retry.
 
 ## Conventions
 
@@ -38,4 +42,4 @@ python3 formal/tla/run_tlc.py --workers 1 --coverage 1 --fail-on-dead-actions
 | Spec | Config | Covered Implementation | Key Invariants |
 | :--- | :--- | :--- | :--- |
 | `DownloadResumeTrackingLifecycle.tla` | `DownloadResumeTrackingLifecycle.cfg` | `thinkiplex/downloader/php_wrapper.py`, `thinkiplex/utils/dotenv_writer.py` | `TypeOK`, `DurableManifestNeverCorrupted`, `DurableTrackingNeverRegresses`, `UncorruptedResumeProgressPreserved`, `DoneCommitsAllUncorruptedTracking`, `NoDownloadedMediaLost`, `NoStaleSecretEnvAtRest`, `NoStrayTrackTmpAtRest` |
-| `PlexMediaSyncLifecycle.tla` | `PlexMediaSyncLifecycle.cfg` | `thinkiplex/organizer/audio.py`, `thinkiplex/organizer/media.py` | `TypeOK`, `TargetAlwaysValidOrAbsent`, `CompletedRunMatchesSource`, `NoActiveStagedTempAtRest`, `StrayTempNeverSatisfiesFreshness` |
+| `PlexMediaSyncLifecycle.tla` | `PlexMediaSyncLifecycle.cfg` | `thinkiplex/organizer/audio.py`, `thinkiplex/organizer/media.py`, `thinkiplex/organizer/main.py` | `TypeOK`, `TargetAlwaysValidOrAbsent`, `CompletedRunMatchesSource`, `NoActiveStagedTempAtRest`, `StrayTempNeverSatisfiesFreshness` |

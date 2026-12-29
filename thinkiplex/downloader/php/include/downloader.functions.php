@@ -275,11 +275,11 @@ function download_contents($datas, &$index)
                     echo "Downloading " . $content["name"] . PHP_EOL;
                     $temp = course_api("iframes/" . $content['contentable']);
                     $temp2 = unicode_decode($temp["iframe"]["source_url"]);
-                    // file_contents can be external links so if it isn't html, just put the link in the contents of the file instead of downloading it - this if/else statement might not be needed.
-                    if ((preg_match("/\b(.md|.html|\/)\b/", $temp2)) !== 0) {
+                    // Inline embed text and non-document links are saved as supplied.
+                    if (preg_match('~\Ahttps?://~i', $temp2) && filter_var($temp2, FILTER_VALIDATE_URL)
+                        && preg_match("/\b(.md|.html|\/)\b/", $temp2)) {
                         $file_contents = file_get_contents($temp2);
                     } else {
-                        echo "Not a valid documents, continuing";
                         $file_contents = $temp2;
                     }
 
@@ -294,7 +294,7 @@ function download_contents($datas, &$index)
                     $fname = preg_replace("/[^A-Za-z0-9\_\-\. \?]/", '', $content["name"]); //You can name multimedia things that won't fit in a filename
                     $fname = page_name(filter_filename($fname) !== '' ? $fname : $content["name"]);
                     if ($file_contents === false) {
-                        report_failure("could not read " . $temp2);
+                        report_failure("could not read multimedia source");
                     } else {
                         save_page($fname, $file_contents);
                     }

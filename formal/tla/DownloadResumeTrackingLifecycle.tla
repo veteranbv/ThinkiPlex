@@ -2,7 +2,7 @@
 \* @covers: thinkiplex/downloader/php_wrapper.py
 \* @covers: thinkiplex/utils/dotenv_writer.py
 \*
-\* Models PHPDownloader.download_course, _stage_resume_tracking,
+\* Models PHPDownloader.download_course, check_for_updates, _run_local, _stage_resume_tracking,
 \* _move_downloaded_course, sync_tracking_file, atomic_write_json, and
 \* write_php_env_file across retries, partial PHP failures, corrupt staging
 \* manifests, copy failures, and mid-write crashes.
@@ -72,7 +72,7 @@ Init ==
 
 \* Start a run and merge durable downloads/.download_tracking with any leftover
 \* valid staging tracking from an interrupted prior run (atomic write).
-StartRunAndMergeResumeTracking == \* thinkiplex/downloader/php_wrapper.py:184-199
+StartRunAndMergeResumeTracking == \* thinkiplex/downloader/php_wrapper.py:198-213
     /\ phase \in {"idle", "done", "failed"}
     /\ runs < MaxRuns
     /\ phase' = "staged_tracking"
@@ -85,6 +85,29 @@ StartRunAndMergeResumeTracking == \* thinkiplex/downloader/php_wrapper.py:184-19
     /\ UNCHANGED <<envState, envTmpState, destTrackStatus, destTrackItems,
                    trackTmpState, stagingMedia, destMedia, everDurableTracked,
                    uncorruptedTracked, everDownloaded, faultsLeft>>
+
+\* Staging failure consumes a run without starting PHP or touching either manifest.
+StageResumeFail == \* thinkiplex/downloader/php_wrapper.py:252-258
+    /\ phase \in {"idle", "done", "failed"}
+    /\ runs < MaxRuns
+    /\ faultsLeft > 0
+    /\ runs' = runs + 1
+    /\ faultsLeft' = faultsLeft - 1
+    /\ phase' = "failed"
+    /\ UNCHANGED <<envState, envTmpState, destTrackStatus, destTrackItems,
+                   stageTrackStatus, stageTrackItems, trackTmpState, stagingMedia,
+                   destMedia, everDurableTracked, uncorruptedTracked, everDownloaded>>
+
+\* Both local entry points give PHP the staging cwd and TARGET_DIR directly.
+\* No file is needed. The optional file branch below retains separate coverage
+\* of the private dotenv writer and its cleanup contract.
+DirectPhpEnv == \* thinkiplex/downloader/php_wrapper.py:260-269
+    /\ phase = "staged_tracking"
+    /\ phase' = "env_ready"
+    /\ UNCHANGED <<envState, envTmpState, destTrackStatus, destTrackItems,
+                   stageTrackStatus, stageTrackItems, trackTmpState, stagingMedia,
+                   destMedia, everDurableTracked, uncorruptedTracked, everDownloaded,
+                   runs, faultsLeft>>
 
 \* write_php_env_file opens an exclusive 0600 sibling temp file first.
 WriteEnvCreateTemp == \* thinkiplex/utils/dotenv_writer.py:101-113
@@ -120,7 +143,7 @@ WriteEnvFailCleanup == \* thinkiplex/utils/dotenv_writer.py:116-120
                    everDurableTracked, uncorruptedTracked, everDownloaded, runs>>
 
 \* PHP downloader downloads an item into stagingMedia and updates staging tracking.
-PhpDownloadItem(i) == \* thinkiplex/downloader/php_wrapper.py:271
+PhpDownloadItem(i) == \* thinkiplex/downloader/php_wrapper.py:269
     /\ phase = "env_ready"
     /\ i \in Items
     /\ stageTrackStatus = "valid"
@@ -133,8 +156,8 @@ PhpDownloadItem(i) == \* thinkiplex/downloader/php_wrapper.py:271
                    stageTrackStatus, trackTmpState, destMedia, everDurableTracked,
                    runs, faultsLeft>>
 
-\* PHP fails cleanly after partial progress; finally unlinks ephemeral .env.
-PhpFailKeepPartial == \* thinkiplex/downloader/php_wrapper.py:284-289
+\* PHP fails cleanly after partial progress.
+PhpFailKeepPartial == \* thinkiplex/downloader/php_wrapper.py:271-273
     /\ phase = "env_ready"
     /\ phase' = "failed"
     /\ envState' = "absent"
@@ -144,8 +167,8 @@ PhpFailKeepPartial == \* thinkiplex/downloader/php_wrapper.py:284-289
                    runs, faultsLeft>>
 
 \* PHP crashes while writing its own staging tracking file, leaving it corrupt;
-\* only durable destTrackItems remain guaranteed recoverable; finally unlinks .env.
-PhpFailCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:284-289
+\* only durable destTrackItems remain guaranteed recoverable.
+PhpFailCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:271-273
     /\ phase = "env_ready"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -158,7 +181,7 @@ PhpFailCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:284-289
                    stagingMedia, destMedia, everDurableTracked, everDownloaded, runs>>
 
 \* PHP exits 0 with valid staging tracking -> _move_downloaded_course starts.
-PhpSucceed == \* thinkiplex/downloader/php_wrapper.py:271-275
+PhpSucceed == \* thinkiplex/downloader/php_wrapper.py:269-270
     /\ phase = "env_ready"
     /\ phase' = "moving_media"
     /\ UNCHANGED <<envState, envTmpState, destTrackStatus, destTrackItems,
@@ -168,7 +191,7 @@ PhpSucceed == \* thinkiplex/downloader/php_wrapper.py:271-275
 
 \* PHP exits 0 but wrote corrupt/non-object JSON to staging tracking ->
 \* sync_tracking_file must ignore corrupt incoming and preserve destTrackItems.
-PhpSucceedWithCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:105-108
+PhpSucceedWithCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:102-108
     /\ phase = "env_ready"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -182,7 +205,7 @@ PhpSucceedWithCorruptStageTracking == \* thinkiplex/downloader/php_wrapper.py:10
 
 \* Step 1 of _move_downloaded_course copies media to destMedia. The tracking temp
 \* file is opened next and is still incomplete.
-MoveMediaSucceed == \* thinkiplex/downloader/php_wrapper.py:412-420
+MoveMediaSucceed == \* thinkiplex/downloader/php_wrapper.py:377-387
     /\ phase = "moving_media"
     /\ phase' = "merging_tracking"
     /\ destMedia' = destMedia \cup stagingMedia
@@ -192,8 +215,8 @@ MoveMediaSucceed == \* thinkiplex/downloader/php_wrapper.py:412-420
                    everDurableTracked, uncorruptedTracked, everDownloaded,
                    runs, faultsLeft>>
 
-\* Copy failure during Step 1 keeps stagingMedia intact and cleans up .env in finally.
-MoveMediaFailPreservesStaging == \* thinkiplex/downloader/php_wrapper.py:427-429
+\* Copy failure during Step 1 keeps stagingMedia intact.
+MoveMediaFailPreservesStaging == \* thinkiplex/downloader/php_wrapper.py:394-396
     /\ phase = "moving_media"
     /\ faultsLeft > 0
     /\ faultsLeft' = faultsLeft - 1
@@ -204,7 +227,7 @@ MoveMediaFailPreservesStaging == \* thinkiplex/downloader/php_wrapper.py:427-429
                    everDurableTracked, uncorruptedTracked, everDownloaded, runs>>
 
 \* The whole manifest is written and synced to disk before the swap.
-FinishTrackingTemp == \* thinkiplex/downloader/php_wrapper.py:84-87
+FinishTrackingTemp == \* thinkiplex/downloader/php_wrapper.py:82-87
     /\ phase = "merging_tracking"
     /\ trackTmpState = "partial"
     /\ trackTmpState' = "complete"
@@ -216,7 +239,7 @@ FinishTrackingTemp == \* thinkiplex/downloader/php_wrapper.py:84-87
 \* Step 2 merges tracking atomically via sibling temp file and os.replace,
 \* preserving valid destTrackItems if staging tracking is corrupt. The manifest
 \* is only as good as the temp file that replaces it.
-MergeTrackingCommit == \* thinkiplex/downloader/php_wrapper.py:98-112
+MergeTrackingCommit == \* thinkiplex/downloader/php_wrapper.py:96-110
     /\ phase = "merging_tracking"
     /\ trackTmpState = "complete"
     /\ phase' = "cleaning_staging"
@@ -233,8 +256,8 @@ MergeTrackingCommit == \* thinkiplex/downloader/php_wrapper.py:98-112
                    everDownloaded, runs, faultsLeft>>
 
 \* Crash/error before os.replace in atomic_write_json unlinks temp file, preserves
-\* destTrackItems and stagingMedia, and cleans up .env in finally.
-MergeTrackingFailRollback == \* thinkiplex/downloader/php_wrapper.py:90-95
+\* destTrackItems and stagingMedia.
+MergeTrackingFailRollback == \* thinkiplex/downloader/php_wrapper.py:88-93
     /\ phase = "merging_tracking"
     /\ trackTmpState \in {"partial", "complete"}
     /\ faultsLeft > 0
@@ -247,8 +270,8 @@ MergeTrackingFailRollback == \* thinkiplex/downloader/php_wrapper.py:90-95
                    uncorruptedTracked, everDownloaded, runs>>
 
 \* Step 3 removes staging directory only after media copy and tracking commit succeeded,
-\* and finally unlinks ephemeral .env.
-CleanupStagingAndEnv == \* thinkiplex/downloader/php_wrapper.py:433-438
+\* and retires any ephemeral environment.
+CleanupStagingAndEnv == \* thinkiplex/downloader/php_wrapper.py:398-405
     /\ phase = "cleaning_staging"
     /\ phase' = "done"
     /\ envState' = "absent"
@@ -267,6 +290,8 @@ Terminated ==
 
 Next ==
     \/ StartRunAndMergeResumeTracking
+    \/ StageResumeFail
+    \/ DirectPhpEnv
     \/ WriteEnvCreateTemp
     \/ WriteEnvCommit
     \/ WriteEnvFailCleanup
@@ -289,7 +314,7 @@ DurableManifestNeverCorrupted == destTrackStatus = "valid"
 DurableTrackingNeverRegresses == everDurableTracked \subseteq destTrackItems
 
 UncorruptedResumeProgressPreserved ==
-    (phase = "staged_tracking") =>
+    (phase \in {"staged_tracking", "env_ready"}) =>
         (stageTrackStatus = "valid" /\ uncorruptedTracked \subseteq stageTrackItems)
 
 DoneCommitsAllUncorruptedTracking ==
